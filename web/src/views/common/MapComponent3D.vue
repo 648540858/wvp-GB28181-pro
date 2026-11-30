@@ -38,6 +38,46 @@ function toLonLat(coordinate) {
   return coordinate
 }
 
+// MapLibre 的瓦片在 Web Worker 中通过 new Request(url) 拉取，Worker 里没有 document/baseURI，
+// 相对地址（/dev-api/...、/api/...）会报 "Failed to parse URL"，瓦片全部进入 errored，图层不显示。
+// 这里在交给 MapLibre 前统一转成绝对地址；不能用 new URL()，它会把 {z}/{x}/{y} 编码成 %7Bz%7D。
+function toAbsoluteUrl(url) {
+  if (!url || typeof url !== 'string') {
+    return url
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) {
+    return url
+  }
+  if (url.slice(0, 2) === '//') {
+    return window.location.protocol + url
+  }
+  return window.location.origin + (url.charAt(0) === '/' ? url : '/' + url)
+}
+
+// 只在 query 上合并参数，路径里的 {z}/{x}/{y} 保持原样（new URL 会把它们编码成 %7Bz%7D）。
+// 使用 set 而不是 append：同一个参数只保留一个值，避免后端把重复参数绑定成 "WGS84,WGS84"。
+function buildTileUrl(url, params) {
+  if (!url || typeof url !== 'string') {
+    return url
+  }
+  const hashIndex = url.indexOf('#')
+  const hash = hashIndex >= 0 ? url.slice(hashIndex) : ''
+  if (hashIndex >= 0) {
+    url = url.slice(0, hashIndex)
+  }
+  const queryIndex = url.indexOf('?')
+  const base = queryIndex >= 0 ? url.slice(0, queryIndex) : url
+  const search = new URLSearchParams(queryIndex >= 0 ? url.slice(queryIndex + 1) : '')
+  Object.keys(params || {}).forEach((key) => {
+    const value = params[key]
+    if (value !== undefined && value !== null && value !== '') {
+      search.set(key, String(value))
+    }
+  })
+  const query = search.toString()
+  return base + (query ? '?' + query : '') + hash
+}
+
 let idCounter = 0
 function genId(prefix) {
   idCounter += 1
@@ -675,9 +715,9 @@ export default {
         ['get', 'customIcon'],
         ['match', ['get', 'status'], 'ON', 'camera-on', 'OFF', 'camera-off', 'checked', 'camera-checked', 'camera-on']
       ]
-      // 可拖拽的点位图层不参与碰撞检测：拖动时图标与其他图标重叠也不会被
-      // MapLibre 的 placement 隐藏（否则拖动中的图标会突然消失）。
-      if (option.ignoreCollision) {
+      // 默认不参与碰撞检测：密集点位全部显示，拖动时图标也不会被 placement 隐藏。
+      // 需要恢复 MapLibre 碰撞检测的调用方显式传 option.ignoreCollision = false。
+      if (option.ignoreCollision !== false) {
         layout['icon-allow-overlap'] = true
         layout['icon-ignore-placement'] = true
       }
@@ -705,8 +745,7 @@ export default {
       }
       map.addSource(d.sourceId, {
         type: 'vector',
-        tiles: [d.tileUrl],
-        'tile-size': 256
+        tiles: [d.tileUrl]
       })
       map.addLayer({
         id: d.layerIds[0],
@@ -718,7 +757,10 @@ export default {
         layout: {
           'icon-image': ['match', ['get', 'gbStatus'], 'ON', 'camera-on', 'OFF', 'camera-off', 'camera-off'],
           'icon-anchor': 'bottom',
-          'icon-size': 1
+          'icon-size': 1,
+          // 点位瓦片密集时不参与碰撞检测，摄像头图标全部显示
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true
         }
       })
     },
@@ -794,11 +836,15 @@ export default {
      * 添加 MVT 矢量瓦片图层（摄像头点位瓦片）
      */
     addVectorTileLayer(tileUrl, clickEvent, errorEvent) {
-      const sep = tileUrl.indexOf('?') >= 0 ? '&' : '?'
       const coordSys = this.mapTileList.length > 0
         ? this.mapTileList[this.mapTileIndex].coordinateSystem
         : ((window.mapParam && window.mapParam.coordinateSystem) || 'GCJ02')
-      tileUrl += `${sep}geoCoordSys=${coordSys}&accessToken=${this.$store.getters.token}`
+      // 后端 JwtAuthenticationFilter 读取的参数名是 access-token（JwtUtils.HEADER），不是 accessToken。
+      // 统一由这里补齐公共参数：调用方只负责基础地址和 thinId 等业务参数。
+      tileUrl = toAbsoluteUrl(buildTileUrl(tileUrl, {
+        geoCoordSys: coordSys,
+        'access-token': this.$store.getters.token
+      }))
       const sourceId = genId('mvt')
       const iconLayerId = sourceId + '-icon'
       const d = {
@@ -1321,7 +1367,7 @@ export default {
         source: sourceId,
         paint: {
           'line-color': 'rgba(255, 97, 97, 0.84)',
-          'line-width': 0
+          'line-width': 2
         }
       })
 
@@ -1329,8 +1375,12 @@ export default {
         if (!map.getSource(sourceId)) {
           return
         }
-        const min = [Math.min(a.lng, b.lng), Math.min(a.lat, b.lat)]
-        const max = [Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)]
+        // 必须是完整矩形环：左上 → 右上 → 右下 → 左下 → 左上。
+        // 之前写成 [min, max, max, min, min] 只是两个对角点来回走，面积 0，fill 不可见。
+        const minLng = Math.min(a.lng, b.lng)
+        const maxLng = Math.max(a.lng, b.lng)
+        const minLat = Math.min(a.lat, b.lat)
+        const maxLat = Math.max(a.lat, b.lat)
         map.getSource(sourceId).setData({
           type: 'FeatureCollection',
           features: [
@@ -1338,7 +1388,13 @@ export default {
               type: 'Feature',
               geometry: {
                 type: 'Polygon',
-                coordinates: [[min, max, max, min, min]]
+                coordinates: [[
+                  [minLng, minLat],
+                  [maxLng, minLat],
+                  [maxLng, maxLat],
+                  [minLng, maxLat],
+                  [minLng, minLat]
+                ]]
               },
               properties: {}
             }

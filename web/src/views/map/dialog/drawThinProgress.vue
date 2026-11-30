@@ -30,7 +30,9 @@ export default {
   data() {
     return {
       endCallBack: null,
-      syncStatus: '',
+      // Element UI 的 el-progress status 只接受 success / exception / warning / null，
+      // 空字符串会触发 "Invalid prop: custom validator check failed" 警告
+      syncStatus: null,
       percentage: 0,
       showDialog: false,
       isLoging: false,
@@ -51,7 +53,7 @@ export default {
       this.msg = ''
       this.percentage = 0
       this.syncFlag = false
-      this.syncStatus = ''
+      this.syncStatus = null
       this.endCallBack = endCallBack
       this.getProgress()
     },
@@ -62,7 +64,7 @@ export default {
           this.syncFlag = true
           this.percentage = data.process * 100
           this.msg = data.msg
-          console.log('drawThinId: ' + data.drawThinId)
+          console.log('drawThinId: ' + this.drawThinId)
           if (data.process >= 1) {
             this.syncStatus = 'success'
             this.close()
@@ -71,7 +73,7 @@ export default {
           this.timer = setTimeout(this.getProgress, 300)
 
         }).catch((error) => {
-          this.syncStatus = 'error'
+          this.syncStatus = 'exception'
           this.msg = error
           window.clearTimeout(this.errorTimer)
           this.errorTimer = setTimeout(() => {

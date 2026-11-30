@@ -47,6 +47,10 @@ public class VectorTileCatch {
         vectorTileSource.getVectorTileMap().put(key, content);
     }
 
+    public boolean contains(String id) {
+        return vectorTileMap.containsKey(id);
+    }
+
     public byte[] getVectorTile(String id, String key) {
         if (!vectorTileMap.containsKey(id)) {
             return null;

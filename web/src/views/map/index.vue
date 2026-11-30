@@ -196,7 +196,7 @@ export default {
         })
       }
 
-      channelLayer = this.$refs.mapComponent.addPointLayer([], clientEvent, { ignoreCollision: true })
+      channelLayer = this.$refs.mapComponent.addPointLayer([], clientEvent)
     },
     refreshLayer(){
       this.closeInfoBox()
@@ -342,8 +342,24 @@ export default {
         }
       })
     },
+    getTileBaseApi() {
+      const baseUrl = window.baseUrl ? window.baseUrl : ''
+      return ((process.env.NODE_ENV === 'development') ? process.env.VUE_APP_BASE_API : baseUrl)
+    },
+    /**
+     * 创建抽稀瓦片图层。预览传抽稀任务ID，正式展示传空（后端默认使用 DEFAULT）。
+     * geoCoordSys / access-token 由 MapComponent3D.addVectorTileLayer 统一补齐。
+     */
+    createThinTileLayer(thinId) {
+      const tileUrl = this.getTileBaseApi() + '/api/common/channel/map/thin/tile/{z}/{x}/{y}'
+      return this.$refs.mapComponent.addVectorTileLayer(
+        tileUrl + '?thinId=' + (thinId || 'DEFAULT'),
+        this.clientEvent
+      )
+    },
     changeLayerType: function (index) {
       this.layerType = index
+      console.log('changeLayerType index', index)
       if (channelTileLayer) {
         this.$refs.mapComponent.removeLayer(channelTileLayer)
         channelTileLayer = null
@@ -352,15 +368,14 @@ export default {
         return
       }
 
-      const baseUrl = window.baseUrl ? window.baseUrl : ''
-      let baseApi = ((process.env.NODE_ENV === 'development') ? process.env.VUE_APP_BASE_API : baseUrl)
-      let tileUrl = null
+      let baseApi = this.getTileBaseApi()
       if (index === 1) {
-        tileUrl = baseApi + '/api/common/channel/map/tile/{z}/{x}/{y}'
-      }else if (index === 2) {
-        tileUrl = baseApi + '/api/common/channel/map/thin/tile/{z}/{x}/{y}'
+        let tileUrl = baseApi + '/api/common/channel/map/tile/{z}/{x}/{y}'
+        console.log('changeLayerType tileUrl', tileUrl)
+        channelTileLayer = this.$refs.mapComponent.addVectorTileLayer(tileUrl, this.clientEvent)
+      } else if (index === 2) {
+        channelTileLayer = this.createThinTileLayer()
       }
-      channelTileLayer = this.$refs.mapComponent.addVectorTileLayer(tileUrl, this.clientEvent)
     },
     closeInfoBox: function () {
       if (this.infoBoxId !== null) {
@@ -580,12 +595,8 @@ export default {
         this.$refs.mapComponent.removeLayer(this.drawThinLayer)
         this.drawThinLayer = null
       }
-      // 展示抽稀结果
-      let geoCoordSys = this.$refs.mapComponent.getCoordSys()
-      const baseUrl = window.baseUrl ? window.baseUrl : ''
-      let baseApi = ((process.env.NODE_ENV === 'development') ? process.env.VUE_APP_BASE_API : baseUrl)
-      let tileUrl = baseApi + `/api/common/channel/map/thin/tile/{z}/{x}/{y}?geoCoordSys=${geoCoordSys}&thinId=${thinId}&accessToken=${this.$store.getters.token}`
-      this.drawThinLayer = this.$refs.mapComponent.addVectorTileLayer(tileUrl, this.clientEvent)
+      // 展示抽稀结果（预览和正式抽稀图层共用同一套 URL 构建逻辑）
+      this.drawThinLayer = this.createThinTileLayer(thinId)
     },
     boxDrawThin: function (){
       this.$message.warning({
@@ -616,7 +627,8 @@ export default {
             maxLng: extent[2],
             maxLat: extent[3]
           },
-          geoCoordSys: 'GCJ02'
+          // startDrawBox 回调里的 extent 已经是 WGS84，不能再按 GCJ02 二次转换
+          geoCoordSys: 'WGS84'
         })
           .then(drawThinId => {
             // 显示抽稀进度

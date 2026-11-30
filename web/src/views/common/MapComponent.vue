@@ -155,7 +155,8 @@ export default {
       })
     },
     addVectorTileLayer(tileUrl, clickEvent, errorEvent){
-      tileUrl += `?geoCoordSys=${this.mapTileList[this.mapTileIndex].coordinateSystem}&accessToken=${this.$store.getters.token}`
+      const sep = tileUrl.indexOf('?') >= 0 ? '&' : '?'
+      tileUrl += `${sep}geoCoordSys=${this.mapTileList[this.mapTileIndex].coordinateSystem}&access-token=${this.$store.getters.token}`
       let source = new VectorTileSource({
         format: new MVT(),
         tileSize: 256,

@@ -582,46 +582,86 @@ public class ChannelController {
         return channelService.thinProgress(id);
     }
 
-    @Operation(summary = "为地图提供标准mvt图层", security = @SecurityRequirement(name = JwtUtils.HEADER))
-    @GetMapping(value = "/map/tile/{z}/{x}/{y}", produces = "application/x-protobuf")
-    @Parameter(name = "geoCoordSys", description = "地理坐标系， WGS84/GCJ02")
-    public ResponseEntity<byte[]> getTile(@PathVariable int z, @PathVariable int x, @PathVariable int y, String geoCoordSys){
+    /**
+     * 归一化坐标系参数：
+     * - 缺省按 WGS84 处理；
+     * - 重复参数会被 Spring 绑定成 "WGS84,WGS84"，这里只取第一个值；
+     * - 非法值返回 null，由调用方返回具体的 400 错误。
+     */
+    private static String normalizeGeoCoordSys(String geoCoordSys) {
+        if (geoCoordSys == null || geoCoordSys.trim().isEmpty()) {
+            return "WGS84";
+        }
+        String normalized = geoCoordSys.split(",")[0].trim().toUpperCase();
+        if (!"WGS84".equals(normalized) && !"GCJ02".equals(normalized)) {
+            return null;
+        }
+        return normalized;
+    }
 
+    private ResponseEntity<WVPResult<String>> tileError(HttpStatus status, ErrorCode errorCode, String msg) {
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(WVPResult.fail(errorCode.getCode(), msg));
+    }
+
+    @Operation(summary = "为地图提供标准mvt图层", security = @SecurityRequirement(name = JwtUtils.HEADER))
+    @GetMapping(value = "/map/tile/{z}/{x}/{y}")
+    @Parameter(name = "geoCoordSys", description = "地理坐标系， WGS84/GCJ02")
+    public ResponseEntity<?> getTile(@PathVariable int z, @PathVariable int x, @PathVariable int y, String geoCoordSys){
+
+        String coordSys = normalizeGeoCoordSys(geoCoordSys);
+        if (coordSys == null) {
+            return tileError(HttpStatus.BAD_REQUEST, ErrorCode.ERROR400,
+                    "不支持的地理坐标系: " + geoCoordSys + "，仅支持 WGS84/GCJ02");
+        }
         try {
-            byte[] mvt = channelService.getTile(z, x, y, geoCoordSys);
+            byte[] mvt = channelService.getTile(z, x, y, coordSys);
+            if (mvt == null) {
+                return tileError(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCode.ERROR500,
+                        "构建矢量瓦片失败: 服务端未返回瓦片数据 (z=" + z + ", x=" + x + ", y=" + y + ")");
+            }
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.parseMediaType("application/x-protobuf"));
-            if (mvt == null) {
-                headers.setContentLength(0);
-                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
-            }
             headers.setContentLength(mvt.length);
             return new ResponseEntity<>(mvt, headers, HttpStatus.OK);
         } catch (Exception e) {
             log.error("构建矢量瓦片失败： z: {}, x: {}, y:{}", z, x, y, e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
+            return tileError(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCode.ERROR500,
+                    "构建矢量瓦片失败: " + e.getMessage());
         }
     }
 
     @Operation(summary = "为地图提供经过抽稀的标准mvt图层", security = @SecurityRequirement(name = JwtUtils.HEADER))
-    @GetMapping(value = "/map/thin/tile/{z}/{x}/{y}", produces = "application/x-protobuf")
+    @GetMapping(value = "/map/thin/tile/{z}/{x}/{y}")
     @Parameter(name = "geoCoordSys", description = "地理坐标系， WGS84/GCJ02")
     @Parameter(name = "thinId", description = "抽稀结果ID")
-    public ResponseEntity<byte[]> getThinTile(@PathVariable int z, @PathVariable int x, @PathVariable int y,
+    public ResponseEntity<?> getThinTile(@PathVariable int z, @PathVariable int x, @PathVariable int y,
                                               String geoCoordSys, @RequestParam(required = false) String thinId){
 
+        String coordSys = normalizeGeoCoordSys(geoCoordSys);
+        if (coordSys == null) {
+            return tileError(HttpStatus.BAD_REQUEST, ErrorCode.ERROR400,
+                    "不支持的地理坐标系: " + geoCoordSys + "，仅支持 WGS84/GCJ02");
+        }
         if (ObjectUtils.isEmpty(thinId)) {
             thinId = "DEFAULT";
         }
-        String catchKey = z + "_" + x + "_" + y + "_" + geoCoordSys.toUpperCase();
+        if (!vectorTileCatch.contains(thinId)) {
+            log.warn("[抽稀瓦片] 抽稀结果不存在或已过期: thinId={}", thinId);
+            return tileError(HttpStatus.NOT_FOUND, ErrorCode.ERROR404,
+                    "抽稀结果不存在或已过期: " + thinId);
+        }
+        String catchKey = z + "_" + x + "_" + y + "_" + coordSys;
         byte[] mvt = vectorTileCatch.getVectorTile(thinId, catchKey);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType("application/x-protobuf"));
         if (mvt == null) {
-            headers.setContentLength(0);
-            return ResponseEntity.status(HttpStatus.OK).body(null);
+            return tileError(HttpStatus.NOT_FOUND, ErrorCode.ERROR404,
+                    "瓦片无数据: z=" + z + ", x=" + x + ", y=" + y
+                            + ", geoCoordSys=" + coordSys + ", thinId=" + thinId);
         }
 
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType("application/x-protobuf"));
         headers.setContentLength(mvt.length);
         return new ResponseEntity<>(mvt, headers, HttpStatus.OK);
     }

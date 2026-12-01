@@ -45,7 +45,6 @@ import org.springframework.util.ObjectUtils;
 import java.beans.PropertyDescriptor;
 import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
@@ -81,31 +80,74 @@ public class GbChannelServiceImpl implements IGbChannelService {
 
     private final GeometryFactory geometryFactory = new GeometryFactory();
 
+    /**
+     * 保存后的抽稀图层缓存ID
+     */
+    private static final String DEFAULT_THIN_ID = VectorTileCatch.DEFAULT_ID;
+
+    /**
+     * 启动重建DEFAULT抽稀图层时发布的层级范围。
+     * 前端地图默认层级为 3~18，这里留出余量，避免因数据库中缺少某个 map_level
+     * 导致该层级整层没有瓦片（重启后表现为放大/缩小后图层消失）。
+     */
+    private static final int DEFAULT_TILE_MIN_ZOOM = 0;
+    private static final int DEFAULT_TILE_MAX_ZOOM = 22;
+
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
         // 启动时重新发布抽稀图层
         List<CommonGBChannel> channelList = commonGBChannelMapper.queryAllWithPosition();
-        Map<Integer, List<CommonGBChannel>> zoomCameraMap = new ConcurrentHashMap<>();
+        publishDefaultTiles(channelList);
+    }
 
-        channelList.stream().forEach(commonGBChannel ->  {
-            if (commonGBChannel.getMapLevel() == null) {
-                return;
-            }
-            List<CommonGBChannel> channelListForZoom = zoomCameraMap.computeIfAbsent(commonGBChannel.getMapLevel(), k -> new ArrayList<>());
-            channelListForZoom.add(commonGBChannel);
-        });
-
-        String id = "DEFAULT";
-        List<CommonGBChannel> beforeData = new ArrayList<>();
-        for (Integer zoom : zoomCameraMap.keySet()) {
-            beforeData.addAll(zoomCameraMap.get(zoom));
-            log.info("[抽稀-发布mvt矢量瓦片] ID：{}，当前层级： {}, ", id, zoom);
-            // 按照 z/x/y 数据组织数据， 矢量数据暂时保存在内存中
-            // 按照范围生成 x y范围，
-            saveTile(id, zoom, "WGS84", beforeData);
-            saveTile(id, zoom, "GCJ02", beforeData);
+    /**
+     * 根据数据库中保存的 map_level 重建 DEFAULT 抽稀图层。
+     * <p>
+     * 与抽稀预览保持一致：
+     * - map_level 为空表示未参与抽稀（例如局部抽稀范围外的通道），需要在每个层级都展示原始点位；
+     * - 层级必须从低到高累积发布，且要覆盖前端可能请求的全部层级，而不是只发布数据库中出现过的 map_level。
+     */
+    private void publishDefaultTiles(List<CommonGBChannel> channelList) {
+        if (channelList == null || channelList.isEmpty()) {
+            log.info("[抽稀] 没有带坐标的通道，跳过DEFAULT抽稀图层发布");
+            return;
         }
+
+        // 未参与抽稀的通道（map_level 为空）需要在每个层级显示
+        List<CommonGBChannel> unthinnedList = new ArrayList<>();
+        // 已参与抽稀的通道按层级升序分组
+        Map<Integer, List<CommonGBChannel>> levelChannelMap = new TreeMap<>();
+        for (CommonGBChannel channel : channelList) {
+            if (channel.getMapLevel() == null) {
+                unthinnedList.add(channel);
+            } else {
+                levelChannelMap.computeIfAbsent(channel.getMapLevel(), k -> new ArrayList<>()).add(channel);
+            }
+        }
+
+        // 同一份通道会在多个层级重复出现，属性Map只需计算一次
+        Map<CommonGBChannel, Map<String, Object>> beanMapCache = new IdentityHashMap<>();
+        for (CommonGBChannel channel : channelList) {
+            beanMapCache.put(channel, getStringObjectMap(channel));
+        }
+
+        List<CommonGBChannel> beforeData = new ArrayList<>();
+        for (int zoom = DEFAULT_TILE_MIN_ZOOM; zoom <= DEFAULT_TILE_MAX_ZOOM; zoom++) {
+            List<CommonGBChannel> levelChannels = levelChannelMap.get(zoom);
+            if (levelChannels != null) {
+                beforeData.addAll(levelChannels);
+            }
+            List<CommonGBChannel> tileData = new ArrayList<>(beforeData.size() + unthinnedList.size());
+            tileData.addAll(beforeData);
+            tileData.addAll(unthinnedList);
+            log.info("[抽稀-发布mvt矢量瓦片] ID：{}，当前层级： {}", DEFAULT_THIN_ID, zoom);
+            saveTile(DEFAULT_THIN_ID, zoom, "WGS84", tileData, beanMapCache);
+            saveTile(DEFAULT_THIN_ID, zoom, "GCJ02", tileData, beanMapCache);
+        }
+        log.info("[抽稀] DEFAULT抽稀图层发布完成，层级：{}~{}，已抽稀通道：{}，未抽稀通道：{}",
+                DEFAULT_TILE_MIN_ZOOM, DEFAULT_TILE_MAX_ZOOM,
+                channelList.size() - unthinnedList.size(), unthinnedList.size());
     }
 
     @Override
@@ -917,8 +959,17 @@ public class GbChannelServiceImpl implements IGbChannelService {
     }
 
     @Override
+    @Transactional
     public void resetLevel() {
+        // 1. 还原数据库层级
         commonGBChannelMapper.resetLevel();
+        // 2. 清空旧的DEFAULT和未保存预览，避免旧瓦片key残留
+        vectorTileCatch.clear();
+        // 3. 按数据库还原后的状态重建DEFAULT
+        // 此时所有map_level都是null，会作为未抽稀原始点在每个层级展示
+        List<CommonGBChannel> allChannels = commonGBChannelMapper.queryAllWithPosition();
+        publishDefaultTiles(allChannels);
+        log.info("[抽稀] 数据还原完成并重建DEFAULT抽稀缓存");
     }
 
     @Override
@@ -987,6 +1038,8 @@ public class GbChannelServiceImpl implements IGbChannelService {
 
         String id = UUID.randomUUID().toString();
         List<CommonGBChannel> channelListInExtent;
+        // 局部抽稀时框外数据只用于预览瓦片，不参与保存
+        List<CommonGBChannel> channelListOutsideExtent = new ArrayList<>();
         if (extent == null) {
             log.info("[抽稀] ID: {}, 未设置范围，从数据库读取摄像头的范围", id);
             extent = commonGBChannelMapper.queryExtent();
@@ -1004,8 +1057,16 @@ public class GbChannelServiceImpl implements IGbChannelService {
             }
             // 获取数据源
             channelListInExtent = commonGBChannelMapper.queryListInExtent(extent.getMinLng(), extent.getMaxLng(), extent.getMinLat(), extent.getMaxLat());
+            // 框外数据保持原样，仅拼进预览瓦片，方便看到完整的抽稀效果
+            channelListOutsideExtent.addAll(commonGBChannelMapper.queryListOutExtent(
+                    extent.getMinLng(), extent.getMaxLng(), extent.getMinLat(), extent.getMaxLat()));
         }
         Assert.isTrue(!channelListInExtent.isEmpty(), "通道数据为空");
+
+        // 保存时会重置全部 map_level，只保留本次抽稀范围。
+        // 预览也按“重置后”的状态展示，避免框外通道带着上一次抽稀的层级，导致两次局部抽稀叠加。
+        channelListInExtent.forEach(channel -> channel.setMapLevel(null));
+        channelListOutsideExtent.forEach(channel -> channel.setMapLevel(null));
 
         log.info("[开始抽稀] ID： {}， 范围，[{}, {}, {}, {}]", id, extent.getMinLng(), extent.getMinLat(), extent.getMaxLng(), extent.getMaxLat());
 
@@ -1020,12 +1081,16 @@ public class GbChannelServiceImpl implements IGbChannelService {
                 // 冗余一份已经处理过的摄像头的数据， 避免多次循环获取
                 Map<Integer, CommonGBChannel> useCameraMap = new HashMap<>();
                 AtomicReference<Double> process = new AtomicReference<>((double) 0);
-                for (Integer zoom : zoomParam.keySet()) {
+                // 层级必须从小到大处理，保证最大层级作为兜底最后执行
+                List<Integer> zoomKeys = new ArrayList<>(zoomParam.keySet());
+                Collections.sort(zoomKeys);
+                Integer maxZoom = zoomKeys.get(zoomKeys.size() - 1);
+                for (Integer zoom : zoomKeys) {
 
                     Map<String, CommonGBChannel> useCameraMapForZoom = new HashMap<>();
                     Map<String, CommonGBChannel> cameraMapForZoom = new HashMap<>();
 
-                    if (Objects.equals(zoom, Collections.max(zoomParam.keySet()))) {
+                    if (Objects.equals(zoom, maxZoom)) {
                         // 最大层级不进行抽稀， 将未进行抽稀的数据直接存储到这个层级
                         for (CommonGBChannel channel : channelListInExtent) {
                             if (!useCameraMap.containsKey(channel.getGbId())) {
@@ -1085,14 +1150,19 @@ public class GbChannelServiceImpl implements IGbChannelService {
                 }
 
                 // 抽稀完成, 对数据发布mvt矢量瓦片
+                // 按层级升序累积，避免 HashMap 顺序导致低层级混入高层级数据
+                List<Integer> zoomList = new ArrayList<>(zoomCameraMap.keySet());
+                Collections.sort(zoomList);
                 List<CommonGBChannel> beforeData = new ArrayList<>();
-                for (Integer zoom : zoomCameraMap.keySet()) {
+                for (Integer zoom : zoomList) {
                     beforeData.addAll(zoomCameraMap.get(zoom));
                     log.info("[抽稀-发布mvt矢量瓦片] ID：{}，当前层级： {}", id, zoom);
-                    // 按照 z/x/y 数据组织数据， 矢量数据暂时保存在内存中
-                    // 按照范围生成 x y范围，
-                    saveTile(id, zoom, "WGS84", beforeData);
-                    saveTile(id, zoom, "GCJ02", beforeData);
+                    // 预览瓦片 = 框内抽稀结果 + 框外原始数据；
+                    // 保存列表仍然只有框内数据，框外不写入
+                    List<CommonGBChannel> tileData = new ArrayList<>(beforeData);
+                    tileData.addAll(channelListOutsideExtent);
+                    saveTile(id, zoom, "WGS84", tileData);
+                    saveTile(id, zoom, "GCJ02", tileData);
                     process.updateAndGet(v -> (v + 0.5 / zoomParam.size()));
                     saveProcess(id, process.get(), "发布矢量瓦片： " + zoom);
                 }
@@ -1111,8 +1181,19 @@ public class GbChannelServiceImpl implements IGbChannelService {
     }
 
     private void saveTile(String id, int z, String geoCoordSys, Collection<CommonGBChannel> commonGBChannelList ) {
+        saveTile(id, z, geoCoordSys, commonGBChannelList, null);
+    }
+
+    private void saveTile(String id, int z, String geoCoordSys, Collection<CommonGBChannel> commonGBChannelList,
+                          Map<CommonGBChannel, Map<String, Object>> beanMapCache) {
         Map<String, VectorTileEncoder> encoderMap = new HashMap<>();
         commonGBChannelList.forEach(commonGBChannel -> {
+            // 当前层级的瓦片只包含本层级及更低层级的点；
+            // 未参与抽稀（map_level 为空）的点保留，用于显示框外未抽稀数据
+            Integer mapLevel = commonGBChannel.getMapLevel();
+            if (mapLevel != null && mapLevel > z) {
+                return;
+            }
             double lon = commonGBChannel.getGbLongitude();
             double lat = commonGBChannel.getGbLatitude();
             if (geoCoordSys != null && geoCoordSys.equalsIgnoreCase("GCJ02")) {
@@ -1132,7 +1213,10 @@ public class GbChannelServiceImpl implements IGbChannelService {
             // 将 lon/lat 转为瓦片内像素坐标（0..256）
             double[] px = TileUtils.lonLatToTilePixel(lon, lat, z, x, y);
             Point pointGeom = geometryFactory.createPoint(new Coordinate(px[0], px[1]));
-            Map<String, Object> beanMap = getStringObjectMap(commonGBChannel);
+            Map<String, Object> beanMap = beanMapCache != null ? beanMapCache.get(commonGBChannel) : null;
+            if (beanMap == null) {
+                beanMap = getStringObjectMap(commonGBChannel);
+            }
             encoder.addFeature("points", beanMap, pointGeom);
         });
         encoderMap.forEach((key, encoder) -> {
@@ -1155,6 +1239,7 @@ public class GbChannelServiceImpl implements IGbChannelService {
     @Override
     @Transactional
     public void saveThin(String id) {
+        // 保存语义：重置全部层级，只保留本次抽稀结果
         commonGBChannelMapper.resetLevel();
         List<CommonGBChannel> channelList = vectorTileCatch.getChannelList(id);
         if (channelList != null && !channelList.isEmpty()) {
@@ -1165,6 +1250,15 @@ public class GbChannelServiceImpl implements IGbChannelService {
                 commonGBChannelMapper.saveLevel(batchList);
             }
         }
-        vectorTileCatch.save(id);
+
+        // 丢弃预览缓存和旧的DEFAULT缓存，避免旧瓦片key残留
+        vectorTileCatch.remove(id);
+        vectorTileCatch.remove(VectorTileCatch.DEFAULT_ID);
+
+        // 以数据库当前状态为准重建DEFAULT，保证缓存和数据库一致
+        // 当前处于同一事务中，可以读到上面写入的 map_level
+        List<CommonGBChannel> allChannels = commonGBChannelMapper.queryAllWithPosition();
+        publishDefaultTiles(allChannels);
+        log.info("[抽稀] 保存完成并重建DEFAULT抽稀缓存，ID：{}", id);
     }
 }

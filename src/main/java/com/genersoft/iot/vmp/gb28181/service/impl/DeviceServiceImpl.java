@@ -1223,6 +1223,7 @@ public class DeviceServiceImpl implements IDeviceService {
 
         if (!userSetting.getServerId().equals(device.getServerId())) {
             redisRpcService.teleboot(device.getServerId(), device);
+            return;
         }
         try {
             sipCommander.teleBootCmd(device);

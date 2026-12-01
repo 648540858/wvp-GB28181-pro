@@ -17,6 +17,11 @@ import java.util.concurrent.DelayQueue;
 @Component
 public class VectorTileCatch {
 
+    /**
+     * 已保存的抽稀图层缓存ID，永久有效
+     */
+    public static final String DEFAULT_ID = "DEFAULT";
+
     private final Map<String, VectorTileSource> vectorTileMap = new ConcurrentReferenceHashMap<>();
     private final DelayQueue<VectorTileSource> delayQueue = new DelayQueue<>();
 
@@ -41,7 +46,10 @@ public class VectorTileCatch {
             vectorTileSource = new VectorTileSource();
             vectorTileSource.setId(id);
             vectorTileMap.put(id, vectorTileSource);
-            delayQueue.offer(vectorTileSource);
+            // 已保存的抽稀图层需要永久保留，不能进入过期队列
+            if (!DEFAULT_ID.equals(id)) {
+                delayQueue.offer(vectorTileSource);
+            }
         }
 
         vectorTileSource.getVectorTileMap().put(key, content);
@@ -64,7 +72,10 @@ public class VectorTileCatch {
             vectorTileSource = new VectorTileSource();
             vectorTileSource.setId(id);
             vectorTileMap.put(id, vectorTileSource);
-            delayQueue.offer(vectorTileSource);
+            // 已保存的抽稀图层需要永久保留，不能进入过期队列
+            if (!DEFAULT_ID.equals(id)) {
+                delayQueue.offer(vectorTileSource);
+            }
         }
         vectorTileMap.get(id).getChannelList().addAll(channelList);
     }
@@ -78,24 +89,19 @@ public class VectorTileCatch {
         vectorTileMap.remove(id);
     }
 
+    /**
+     * 清空所有抽稀瓦片缓存（含 DEFAULT 和未保存的预览）
+     */
+    public void clear() {
+        delayQueue.clear();
+        vectorTileMap.clear();
+    }
+
     public List<CommonGBChannel> getChannelList(String id) {
         if (!vectorTileMap.containsKey(id)) {
             return null;
         }
         return vectorTileMap.get(id).getChannelList();
-    }
-
-    public void save(String id) {
-        if (!vectorTileMap.containsKey(id)) {
-            return;
-        }
-        VectorTileSource vectorTileSource = vectorTileMap.get(id);
-        if (vectorTileSource == null) {
-            return;
-        }
-        vectorTileMap.remove(id);
-        delayQueue.remove(vectorTileSource);
-        vectorTileMap.put("DEFAULT", vectorTileSource);
     }
 
 }

@@ -152,8 +152,11 @@ public class CatalogResponseMessageHandler extends SIPRequestProcessorParent imp
                             channelList, regionList, groupList);
                     log.info("[收到通道]设备: {} -> {}个，{}/{}", device.getDeviceId(), channelList.size(), catalogDataCatch.size(device.getDeviceId(), sn), sumNum);
 
-                    if (catalogDataCatch.size(device.getDeviceId(), sn) > 0
-                            && catalogDataCatch.size(device.getDeviceId(), sn) == catalogDataCatch.sumNum(device.getDeviceId(), sn)) {
+                    // 使用 >= 判断：同一条响应可能被重复投递（并发 put），计数可能略大于 SumNum，
+                    // 严格相等会导致同步永远不结束、前端卡在 100% 以上
+                    int currentSize = catalogDataCatch.size(device.getDeviceId(), sn);
+                    int totalSize = catalogDataCatch.sumNum(device.getDeviceId(), sn);
+                    if (currentSize > 0 && currentSize >= totalSize) {
                         ReentrantLock lock = catalogDataCatch.getDeviceWriteLock(device.getDeviceId());
                         if (!lock.tryLock()) {
                             log.info("[同步通道] 设备 {} 正在入库中，跳过重复写入", device.getDeviceId());

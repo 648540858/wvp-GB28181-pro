@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
+import org.springframework.util.ObjectUtils;
 
 import java.util.UUID;
 
@@ -123,8 +124,20 @@ public class StreamPushPlayServiceImpl implements IStreamPushPlayService {
         if (streamPush == null || !streamPush.isPushing()) {
             return;
         }
+        String ownerServerId = streamPush.getServerId();
+        if (!ObjectUtils.isEmpty(ownerServerId)
+                && !userSetting.getServerId().equals(ownerServerId)) {
+            log.info("[停止推流] 流属于其他WVP，转发停止请求 serverId={}, app={}, stream={}",
+                    ownerServerId, app, stream);
+            redisRpcPlayService.stopPush(ownerServerId, app, stream);
+            return;
+        }
         String mediaServerId = streamPush.getMediaServerId();
         MediaServer mediaServer = mediaServerService.getOne(mediaServerId);
+        if (mediaServer == null) {
+            // 集群下历史数据可能没有记录所属节点，尝试从集群中查找媒体节点
+            mediaServer = mediaServerService.getOneFromCluster(mediaServerId);
+        }
         Assert.notNull(mediaServer, "未找到使用的节点");
         mediaServerService.closeStreams(mediaServer, app, stream);
     }

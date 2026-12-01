@@ -18,12 +18,15 @@ import com.genersoft.iot.vmp.service.ISendRtpServerService;
 import com.genersoft.iot.vmp.service.redisMsg.dto.RedisRpcController;
 import com.genersoft.iot.vmp.service.redisMsg.dto.RedisRpcMapping;
 import com.genersoft.iot.vmp.service.redisMsg.dto.RpcController;
+import com.genersoft.iot.vmp.streamPush.bean.StreamPush;
 import com.genersoft.iot.vmp.streamPush.service.IStreamPushPlayService;
+import com.genersoft.iot.vmp.streamPush.service.IStreamPushService;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.util.ObjectUtils;
 
 @Component
 @Slf4j
@@ -50,6 +53,9 @@ public class RedisRpcStreamPushController extends RpcController {
 
     @Autowired
     private IStreamPushPlayService streamPushPlayService;
+
+    @Autowired
+    private IStreamPushService streamPushService;
 
 
     private void sendResponse(RedisRpcResponse response){
@@ -201,6 +207,37 @@ public class RedisRpcStreamPushController extends RpcController {
             sendResponse(response);
         }
         return null;
+    }
+
+    /**
+     * 停止推流。只有该流所属的WVP才处理，避免在集群中重复执行
+     */
+    @RedisRpcMapping("stop")
+    public RedisRpcResponse stop(RedisRpcRequest request) {
+        JSONObject paramJson = JSONObject.parseObject(request.getParam().toString());
+        String app = paramJson.getString("app");
+        String stream = paramJson.getString("stream");
+        if (ObjectUtils.isEmpty(app) || ObjectUtils.isEmpty(stream)) {
+            RedisRpcResponse response = request.getResponse();
+            response.setStatusCode(ErrorCode.ERROR400.getCode());
+            response.setBody("param error");
+            return response;
+        }
+        // 只有流所属的WVP处理，其他节点不响应，避免重复执行和消息循环
+        StreamPush streamPush = streamPushService.getPush(app, stream);
+        if (streamPush == null || !userSetting.getServerId().equals(streamPush.getServerId())) {
+            return null;
+        }
+        RedisRpcResponse response = request.getResponse();
+        try {
+            streamPushPlayService.stop(app, stream);
+            response.setStatusCode(ErrorCode.SUCCESS.getCode());
+        } catch (Exception e) {
+            log.error("[redis-rpc] 停止推流失败: {}/{}", app, stream, e);
+            response.setStatusCode(ErrorCode.ERROR100.getCode());
+            response.setBody(e.getMessage());
+        }
+        return response;
     }
 
 }

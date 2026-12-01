@@ -389,6 +389,7 @@ public class CameraChannelController {
         return result;
     }
 
+    // TODO
     @Operation(summary = "获取推流播放地址（不做检查）", security = @SecurityRequirement(name = JwtUtils.HEADER))
     @Parameter(name = "app", description = "应用名", required = true)
     @Parameter(name = "stream", description = "流id", required = true)
@@ -615,6 +616,7 @@ public class CameraChannelController {
     @ResponseBody
     @Operation(summary = "强制停止推流", security = @SecurityRequirement(name = JwtUtils.HEADER))
     public void stop(String app, String stream){
+        log.info("[SY-强制停止推流] API调用，app：{} ，stream：{} ", app, stream);
         streamPushPlayService.stop(app, stream);
     }
 

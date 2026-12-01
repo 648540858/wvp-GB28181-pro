@@ -109,6 +109,8 @@ class DragInteraction3D {
     this.dragStartPoint_ = null
     // 是否已真正开始拖动（超过阈值后才触发 startEvent）
     this.dragActive_ = false
+    // 拖动期间图层置顶的恢复令牌
+    this.dragLayerToken_ = null
     this.previousCursor_ = undefined
   }
   bind(map, mapComponent) {
@@ -154,6 +156,8 @@ class DragInteraction3D {
             return
           }
           this.dragActive_ = true
+          // 拖动期间把被拖拽图层临时置顶，避免图标被上层瓦片/抽稀图层的图标遮挡
+          this.dragLayerToken_ = this.mapComponent.raiseLayerToTop(drag.descriptor)
           const startCallback = this.featureIdMap_.get(drag.featureId)
           if (startCallback && typeof startCallback.startEvent === 'function') {
             startCallback.startEvent(e)
@@ -205,6 +209,9 @@ class DragInteraction3D {
       this.dragOffset_ = null
       this.dragStartPoint_ = null
       this.dragActive_ = false
+      // 拖动结束恢复图层原来的顺序
+      this.mapComponent.restoreLayerOrder(this.dragLayerToken_)
+      this.dragLayerToken_ = null
       map.dragPan.enable()
       map.getCanvas().style.cursor = ''
       this.previousCursor_ = undefined
@@ -236,6 +243,10 @@ class DragInteraction3D {
       window.removeEventListener('mouseup', this._windowUpHandler)
       this._windowUpHandler = null
     }
+    if (this.mapComponent) {
+      this.mapComponent.restoreLayerOrder(this.dragLayerToken_)
+    }
+    this.dragLayerToken_ = null
     this.dragging_ = null
     this.dragOffset_ = null
     this.dragStartPoint_ = null
@@ -308,6 +319,11 @@ class DragInteraction3D {
       this.dragOffset_ = null
       this.dragStartPoint_ = null
       this.dragActive_ = false
+      // 拖动中取消/保存时也要恢复图层顺序，避免图层一直置顶
+      if (this.mapComponent) {
+        this.mapComponent.restoreLayerOrder(this.dragLayerToken_)
+      }
+      this.dragLayerToken_ = null
       if (this.map) {
         this.map.dragPan.enable()
         this.map.getCanvas().style.cursor = ''
@@ -827,6 +843,52 @@ export default {
     updatePointSource(d) {
       if (this.map && this.map.getSource(d.sourceId)) {
         this.map.getSource(d.sourceId).setData(this.pointSourceData(d))
+      }
+    },
+    /**
+     * 临时把图层（组）移到最上层，返回用于恢复原位置的令牌。
+     * 拖动图标时使用，避免被后添加的瓦片/抽稀图层图标遮挡。
+     */
+    raiseLayerToTop(layer) {
+      // 兼容 wrapper（index.vue 传入）和原始 descriptor（拖拽交互传入）
+      const d = layer && (layer.descriptor || layer)
+      if (!d || !d.layerIds || !this.map) {
+        return null
+      }
+      const subs = d.type === 'group' ? d.children : [d]
+      const styleLayers = (this.map.getStyle() && this.map.getStyle().layers) || []
+      const token = []
+      subs.forEach((sub) => {
+        sub.layerIds.forEach((layerId) => {
+          if (!this.map.getLayer(layerId)) {
+            return
+          }
+          const index = styleLayers.findIndex((item) => item.id === layerId)
+          // 记录原位置上方紧邻的图层，恢复时 moveLayer 到它之前即可回到原位
+          const beforeId = index >= 0 && index < styleLayers.length - 1
+            ? styleLayers[index + 1].id
+            : null
+          token.push({ layerId: layerId, beforeId: beforeId })
+          this.map.moveLayer(layerId)
+        })
+      })
+      return token
+    },
+    restoreLayerOrder(token) {
+      if (!token || !this.map) {
+        return
+      }
+      // 反向恢复，避免多图层场景下 beforeId 的位置被前面的移动影响
+      for (let i = token.length - 1; i >= 0; i--) {
+        const item = token[i]
+        if (!this.map.getLayer(item.layerId)) {
+          continue
+        }
+        if (item.beforeId && this.map.getLayer(item.beforeId)) {
+          this.map.moveLayer(item.layerId, item.beforeId)
+        } else {
+          this.map.moveLayer(item.layerId)
+        }
       }
     },
     // -------------------------------------------------------------------------

@@ -6,25 +6,13 @@
       </div>
       <div class="map-tool-box-bottom-right">
         <div class="map-tool-btn-group" v-if="mapTileList.length > 0">
-          <el-dropdown placement="top"  @command="changeLayerType">
-            <div class="el-dropdown-link map-tool-btn">
-              <i class="iconfont icon-mti-jutai"></i>
-            </div>
-            <el-dropdown-menu slot="dropdown">
-              <el-dropdown-item :command="0" >
-                <span v-if="layerType !== 0">图层关闭</span>
-                <span v-if="layerType === 0" style="color: rgb(64, 158, 255);">图层关闭</span>
-              </el-dropdown-item>
-              <el-dropdown-item :command="1" >
-                <span v-if="layerType !== 1">直接展示</span>
-                <span v-if="layerType === 1" style="color: rgb(64, 158, 255);">直接展示</span>
-              </el-dropdown-item>
-              <el-dropdown-item :command="2">
-                <span v-if="layerType !== 2">抽稀图层</span>
-                <span v-if="layerType === 2" style="color: rgb(64, 158, 255);">抽稀图层</span>
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </el-dropdown>
+          <div
+            class="map-tool-btn"
+            :class="{ active: layerType === 2 }"
+            :title="layerType === 2 ? '关闭抽稀图层' : '显示抽稀图层'"
+            @click="toggleThinLayer">
+            <i class="iconfont icon-mti-jutai"></i>
+          </div>
         </div>
         <div class="map-tool-btn-group" v-if="mapTileList && mapTileList.length > 1">
           <el-dropdown placement="top"  @command="changeMapTile">
@@ -64,10 +52,10 @@
             <span style="line-height: 36px; font-size: 15px">间隔： </span>
             <el-slider v-model="diffPixels" show-input :min="1" :max="200" input-size="mini" ></el-slider>
             <div style="margin-left: 10px; line-height: 38px;">
-              <el-button :loading="quicklyDrawThinLoading" @click="quicklyDrawThin" size="mini">快速抽稀</el-button>
-              <el-button :loading="boxDrawThinLoading" size="mini" @click="boxDrawThin" >局部抽稀</el-button>
-              <el-button size="mini" @click="resetDrawThinData()">数据还原</el-button>
-              <el-button :loading="saveDrawThinLoading" type="primary" :disabled="drawThinId === null" size="mini" @click="saveDrawThin()">保存</el-button>
+              <el-button :loading="quicklyDrawThinLoading" :disabled="resetLevelLoading" @click="quicklyDrawThin" size="mini">快速抽稀</el-button>
+              <el-button :loading="boxDrawThinLoading" :disabled="resetLevelLoading" size="mini" @click="boxDrawThin" >局部抽稀</el-button>
+              <el-button :loading="resetLevelLoading" size="mini" :disabled="quicklyDrawThinLoading || boxDrawThinLoading || saveDrawThinLoading || resetLevelLoading" @click="resetDrawThinData()">数据还原</el-button>
+              <el-button :loading="saveDrawThinLoading" type="primary" :disabled="drawThinId === null || resetLevelLoading" size="mini" @click="saveDrawThin()">保存</el-button>
               <el-button type="warning" size="mini" @click="showDrawThinBox(false)">取消</el-button>
             </div>
           </div>
@@ -87,7 +75,7 @@
 <!--      </div>-->
       <div ref="infobox">
         <transition name="el-zoom-in-center">
-          <div class="infobox-content" v-if="channel">
+          <div class="infobox-content" v-if="channel" @click.stop @mousedown.stop @touchstart.stop>
             <el-descriptions class="margin-top" :title="channel.gbName" :column="1" :colon="true" size="mini" :labelStyle="labelStyle" >
               <el-descriptions-item label="编号" >{{channel.gbDeviceId}}</el-descriptions-item>
               <el-descriptions-item label="生产厂商">{{channel.gbManufacture}}</el-descriptions-item>
@@ -99,7 +87,7 @@
               <el-button type="primary" size="small" title="位置" icon="el-icon-coordinate" @click="editPosition(channel)">位置</el-button>
 <!--              <el-button type="primary" size="small" title="轨迹查询" icon="el-icon-map-location" @click="getTrace(channel)">轨迹</el-button>-->
             </div>
-            <span class="infobox-close el-icon-close" @click="closeInfoBox"></span>
+            <span class="infobox-close el-icon-close" @click.stop="closeInfoBox"></span>
           </div>
         </transition>
 
@@ -107,7 +95,7 @@
 
       <div ref="infoboxForEdit">
         <transition name="el-zoom-in-center">
-          <div class="infobox-edit-content" v-if="dragChannel">
+          <div class="infobox-edit-content" v-if="dragChannel" @click.stop @mousedown.stop @touchstart.stop>
             <div style="width: 100%; line-height: 1.5rem; font-size: 14px">{{dragChannel.gbName}}  ({{dragChannel.gbDeviceId}})</div>
             <span style="font-size: 14px">经度:</span> <el-input v-model="dragChannel.gbLongitude" placeholder="请输入经度" style="width: 7rem; margin-right: 10px"></el-input>
             <span style="font-size: 14px">纬度: </span> <el-input v-model="dragChannel.gbLatitude" placeholder="请输入纬度" style="width: 7rem; "></el-input>
@@ -165,6 +153,8 @@ export default {
       drawThinId: null,
       drawThinLayer: null,
       saveDrawThinLoading: false,
+      resetLevelLoading: false,
+      editLayerToken: null,
       layerType: 0
     }
   },
@@ -357,6 +347,10 @@ export default {
         this.clientEvent
       )
     },
+    // 图层开关：开启 DEFAULT 抽稀图层，再次点击关闭
+    toggleThinLayer() {
+      this.changeLayerType(this.layerType === 2 ? 0 : 2)
+    },
     changeLayerType: function (index) {
       this.layerType = index
       console.log('changeLayerType index', index)
@@ -378,11 +372,23 @@ export default {
       }
     },
     closeInfoBox: function () {
+      // 退出位置编辑时恢复图层顺序；拖动过程中 startEvent 也会调用这里，
+      // 此时不能恢复，否则正在拖动的图标会重新掉到下层
+      if (this.editLayerToken && this.$refs.mapComponent &&
+        !this.$refs.mapComponent.dragInteraction.dragging_) {
+        this.restoreEditLayerOrder()
+      }
       if (this.infoBoxId !== null) {
         this.$refs.mapComponent.closeInfoBox(this.infoBoxId)
       }
       this.channel = null
       this.dragChannel = null
+    },
+    restoreEditLayerOrder: function () {
+      if (this.editLayerToken) {
+        this.$refs.mapComponent.restoreLayerOrder(this.editLayerToken)
+        this.editLayerToken = null
+      }
     },
     play: function (channel) {
       const loading = this.$loading({
@@ -461,6 +467,9 @@ export default {
       if (channelTileLayer) {
         this.$refs.mapComponent.hideFeature(channelTileLayer, channel.gbId)
       }
+      // 变红后立即置顶，避免被上层瓦片/抽稀图层的图标遮挡
+      this.restoreEditLayerOrder()
+      this.editLayerToken = this.$refs.mapComponent.raiseLayerToTop(channelLayer)
     },
     showEditInfo: function(data) {
       this.dragChannel = data
@@ -567,8 +576,10 @@ export default {
         zoomParam: this.getDrawThinParam()
       })
         .then(drawThinId => {
-          // 显示抽稀进度
+          // 已经拿到抽稀任务ID，进度框出现后就不再需要在按钮上显示loading
           this.drawThinId = drawThinId
+          this.quicklyDrawThinLoading = false
+          // 显示抽稀进度
           this.$refs.drawThinProgress.openDialog(drawThinId, () => {
             this.closeInfoBox()
             this.$message.success({
@@ -631,8 +642,10 @@ export default {
           geoCoordSys: 'WGS84'
         })
           .then(drawThinId => {
-            // 显示抽稀进度
+            // 已经拿到抽稀任务ID，进度框出现后就不再需要在按钮上显示loading
             this.drawThinId = drawThinId
+            this.boxDrawThinLoading = false
+            // 显示抽稀进度
             this.$refs.drawThinProgress.openDialog(drawThinId, () => {
               this.closeInfoBox()
               this.$message.success({
@@ -701,8 +714,21 @@ export default {
         cancelButtonText: '取消',
         type: 'warning'
       }).then(() => {
+        this.resetLevelLoading = true
         this.$store.dispatch('commonChanel/resetLevel')
           .then(() => {
+            // 后端已清空抽稀瓦片缓存，前端同步清理预览状态
+            if (this.drawThinLayer) {
+              this.$refs.mapComponent.removeLayer(this.drawThinLayer)
+              this.drawThinLayer = null
+            }
+            this.drawThinId = null
+
+            // 当前正在展示直接展示/抽稀图层时，重建图层以刷新为还原后的数据
+            if (this.layerType > 0) {
+              this.changeLayerType(this.layerType)
+            }
+
             this.$message.success({
               showClose: true,
               message: '数据还原成功'
@@ -714,6 +740,9 @@ export default {
               message: error,
               type: 'error'
             })
+          })
+          .finally(() => {
+            this.resetLevelLoading = false
           })
       })
     }
@@ -773,6 +802,10 @@ export default {
 }
 .map-tool-btn i {
   font-size: 14px;
+}
+.map-tool-btn.active {
+  background-color: #409eff;
+  color: #fff;
 }
 .map-tool-btn.map-view-btn {
   display: flex;

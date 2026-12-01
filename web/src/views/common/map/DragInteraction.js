@@ -17,6 +17,8 @@ class DragInteraction extends PointerInteraction {
         if (feature) {
           this.coordinate_ = evt.coordinate
           this.feature_ = feature
+          // 标记正在拖动，供地图页面判断是否需要恢复图层顺序
+          this.dragging_ = true
           let eventCallback = this.featureIdMap_.get(this.feature_.getId())
           if (eventCallback && eventCallback.startEvent) {
             eventCallback.startEvent(evt)
@@ -66,6 +68,7 @@ class DragInteraction extends PointerInteraction {
         }
         this.coordinate_ = null
         this.feature_ = null
+        this.dragging_ = false
         return false
       }
     })
@@ -93,6 +96,12 @@ class DragInteraction extends PointerInteraction {
      * @private
      */
     this.previousCursor_ = undefined
+
+    /**
+     * @type {boolean}
+     * @private
+     */
+    this.dragging_ = false
 
     this.featureIdMap_ = new Map()
 

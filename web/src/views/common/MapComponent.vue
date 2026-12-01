@@ -558,6 +558,28 @@ export default {
     removeLayer(layer) {
       olMap.removeLayer(layer)
     },
+    // 将图层置顶，返回用于恢复原层级的令牌
+    raiseLayerToTop(layer) {
+      if (!layer || !olMap) {
+        return null
+      }
+      const previousZIndex = layer.getZIndex()
+      let maxZIndex = 0
+      olMap.getLayers().forEach(item => {
+        const zIndex = item.getZIndex()
+        if (zIndex !== undefined && zIndex !== null && zIndex > maxZIndex) {
+          maxZIndex = zIndex
+        }
+      })
+      layer.setZIndex(maxZIndex + 1)
+      return { layer: layer, previousZIndex: previousZIndex }
+    },
+    // 恢复 raiseLayerToTop 之前的图层层级
+    restoreLayerOrder(token) {
+      if (token && token.layer) {
+        token.layer.setZIndex(token.previousZIndex)
+      }
+    },
     clearLayer(layer) {
       layer.getSource().clear(true)
     },

@@ -615,6 +615,7 @@ public class CameraChannelController {
     @ResponseBody
     @Operation(summary = "强制停止推流", security = @SecurityRequirement(name = JwtUtils.HEADER))
     public void stop(String app, String stream){
+        log.info("[SY-强制停止推流] API调用，app：{} ，stream：{} ", app, stream);
         streamPushPlayService.stop(app, stream);
     }
 

@@ -212,6 +212,26 @@ public class RedisRpcPlayServiceImpl implements IRedisRpcPlayService {
     }
 
     @Override
+    public void stopPush(String serverId, String app, String stream) {
+        JSONObject jsonObject = new JSONObject();
+        jsonObject.put("app", app);
+        jsonObject.put("stream", stream);
+        RedisRpcRequest request = buildRequest("streamPush/stop", jsonObject);
+        request.setToId(serverId);
+        RedisRpcResponse response = redisRpcConfig.request(request, 5, TimeUnit.SECONDS);
+        if (response == null) {
+            log.info("[RPC 停止推流] 失败, 目标WVP未响应, serverId: {}, app: {}, stream: {}", serverId, app, stream);
+            throw new ControllerException(ErrorCode.ERROR100.getCode(), "停止推流失败，目标WVP未响应");
+        }
+        if (response.getStatusCode() != ErrorCode.SUCCESS.getCode()) {
+            log.info("[RPC 停止推流] 失败, serverId: {}, app: {}, stream: {}, 结果: {}",
+                    serverId, app, stream, response.getBody());
+            throw new ControllerException(ErrorCode.ERROR100.getCode(), "停止推流失败");
+        }
+        log.info("[RPC 停止推流] 成功, serverId: {}, app: {}, stream: {}", serverId, app, stream);
+    }
+
+    @Override
     public void playProxy(String serverId, int id, ErrorCallback<StreamInfo> callback) {
         RedisRpcRequest request = buildRequest("streamProxy/play", id);
         request.setToId(serverId);

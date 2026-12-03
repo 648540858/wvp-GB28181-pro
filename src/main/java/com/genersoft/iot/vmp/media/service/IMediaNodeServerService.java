@@ -91,7 +91,7 @@ public interface IMediaNodeServerService {
 
     void setRecordSpeed(MediaServer mediaServer, String app, String stream, Integer speed, String schema);
 
-    DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo);
+    DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo, String downloadKey);
 
     StreamInfo getStreamInfoByAppAndStream(MediaServer mediaServer, String app, String stream, MediaInfo mediaInfo, String addr, String callId, boolean isPlay);
 

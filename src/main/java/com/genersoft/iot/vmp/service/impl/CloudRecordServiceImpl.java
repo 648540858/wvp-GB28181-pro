@@ -19,6 +19,7 @@ import com.genersoft.iot.vmp.service.redisMsg.IRedisRpcPlayService;
 import com.genersoft.iot.vmp.storager.IRedisCatchStorage;
 import com.genersoft.iot.vmp.storager.dao.CloudRecordServiceMapper;
 import com.genersoft.iot.vmp.utils.DateUtil;
+import com.genersoft.iot.vmp.utils.MediaServerUtils;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import com.genersoft.iot.vmp.vmanager.cloudRecord.bean.CloudRecordUrl;
 import com.github.pagehelper.PageHelper;
@@ -249,7 +250,8 @@ public class CloudRecordServiceImpl implements ICloudRecordService {
 
         MediaServer mediaServer = mediaServerService.getOne(recordItem.getMediaServerId());
 
-        return mediaServerService.getDownloadFilePath(mediaServer, RecordInfo.getInstance(recordItem));
+        return mediaServerService.getDownloadFilePath(mediaServer, RecordInfo.getInstance(recordItem),
+                MediaServerUtils.createDownloadKey());
     }
 
     @Override
@@ -414,7 +416,8 @@ public class CloudRecordServiceImpl implements ICloudRecordService {
             }else {
                 MediaServer mediaServer = mediaServerService.getOne(cloudRecordItem.getMediaServerId());
                 mediaServer.setStreamIp(mediaServer.getIp());
-                DownloadFileInfo downloadFilePath = mediaServerService.getDownloadFilePath(mediaServer, RecordInfo.getInstance(cloudRecordItem));
+                DownloadFileInfo downloadFilePath = mediaServerService.getDownloadFilePath(mediaServer,
+                        RecordInfo.getInstance(cloudRecordItem), MediaServerUtils.createDownloadKey());
                 cloudRecordUrl.setDownloadUrl(downloadFilePath.getHttpPath());
             }
             resultList.add(cloudRecordUrl);

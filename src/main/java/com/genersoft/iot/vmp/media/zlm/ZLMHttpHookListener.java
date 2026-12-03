@@ -2,6 +2,7 @@ package com.genersoft.iot.vmp.media.zlm;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.genersoft.iot.vmp.common.VideoManagerConstants;
 import com.genersoft.iot.vmp.common.enums.MediaStreamUtil;
 import com.genersoft.iot.vmp.conf.MediaConfig;
 import com.genersoft.iot.vmp.conf.UserSetting;
@@ -20,6 +21,7 @@ import io.swagger.v3.oas.annotations.Hidden;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.util.ObjectUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -56,6 +58,9 @@ public class ZLMHttpHookListener {
     @Autowired
     private ApplicationEventPublisher applicationEventPublisher;
 
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
+
 
     /**
      * 服务器定时上报时间，上报间隔可配置，默认10s上报一次
@@ -72,6 +77,28 @@ public class ZLMHttpHookListener {
             }
         }catch (Exception e) {
             log.info("[ZLM-HOOK-心跳] 发送通知失败 ", e);
+        }
+        return HookResult.SUCCESS();
+    }
+
+    /**
+     * 播放器鉴权事件，rtsp/rtmp/http-flv/ws-flv/hls的播放都将触发此鉴权事件。
+     */
+    @ResponseBody
+    @PostMapping(value = "/on_http_access", produces = "application/json;charset=UTF-8")
+    public HookResult onHttpAccess(@RequestBody OnPlayHookParam param) {
+
+        Map<String, String> paramMap = MediaServerUtils.urlParamToMap(param.getParams());
+        String downloadKey = paramMap.get("downloadKey");
+        if (ObjectUtils.isEmpty(downloadKey)) {
+            log.info("[ZLM HOOK] 文件访问鉴权失败，缺少downloadKey：{}", param);
+            return new HookResult(401, "Unauthorized");
+        }
+        String filePath = stringRedisTemplate.opsForValue()
+                .getAndDelete(VideoManagerConstants.DOWNLOAD_FILE_KEY_PREFIX + downloadKey);
+        if (filePath == null) {
+            log.info("[ZLM HOOK] 文件访问鉴权失败，downloadKey不存在或已过期：{}", downloadKey);
+            return new HookResult(401, "Unauthorized");
         }
         return HookResult.SUCCESS();
     }

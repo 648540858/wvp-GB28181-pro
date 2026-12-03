@@ -312,4 +312,9 @@ public class UserSetting {
      */
     private int alarmKeepDays = 7;
 
+    /**
+     * 下载地址鉴权key有效期，单位秒，默认5秒
+     */
+    private int downloadKeyExpire = 5;
+
 }

@@ -4,8 +4,17 @@ import org.springframework.util.ObjectUtils;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public class MediaServerUtils {
+
+    /**
+     * 生成文件下载鉴权key
+     */
+    public static String createDownloadKey() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
     public static Map<String, String> urlParamToMap(String params) {
         HashMap<String, String> map = new HashMap<>();
         if (ObjectUtils.isEmpty(params)) {

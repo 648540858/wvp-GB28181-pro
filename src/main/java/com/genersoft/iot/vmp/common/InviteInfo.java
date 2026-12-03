@@ -1,5 +1,6 @@
 package com.genersoft.iot.vmp.common;
 
+import com.genersoft.iot.vmp.media.bean.RecordInfo;
 import com.genersoft.iot.vmp.service.bean.SSRCInfo;
 import lombok.Data;
 
@@ -28,6 +29,11 @@ public class InviteInfo {
     private InviteSessionStatus status;
 
     private StreamInfo streamInfo;
+
+    /**
+     * 录像下载完成后的文件信息，用于在返回下载地址时生成新的鉴权key
+     */
+    private RecordInfo downloadRecordInfo;
 
     private String mediaServerId;
 

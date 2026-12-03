@@ -564,18 +564,15 @@ public class StreamPushServiceImpl implements IStreamPushService {
     @Override
     @Transactional
     public void batchUpdateForRedisMsg(List<StreamPush> streamPushItemForUpdate) {
-        String serverId = redisCatchStorage.chooseOneServer(null);
-        boolean permission = userSetting.getServerId().equals(serverId);
-        if (permission) {
-            streamPushMapper.batchUpdate(streamPushItemForUpdate);
-        }
+        // 消息已在监听器 onMessage 中完成集群选主，这里不再重复选主，否则心跳漂移会导致无人写库
+        streamPushMapper.batchUpdate(streamPushItemForUpdate);
         List<CommonGBChannel> commonGBChannels = new ArrayList<>();
         for (StreamPush streamPush : streamPushItemForUpdate) {
             if (!ObjectUtils.isEmpty(streamPush.getGbDeviceId())) {
                 commonGBChannels.add(streamPush.buildCommonGBChannel());
             }
         }
-        gbChannelService.batchUpdateForStreamPushRedisMsg(commonGBChannels, permission);
+        gbChannelService.batchUpdateForStreamPushRedisMsg(commonGBChannels, true);
     }
 
     @Override

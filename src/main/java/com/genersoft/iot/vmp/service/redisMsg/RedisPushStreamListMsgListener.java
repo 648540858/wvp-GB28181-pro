@@ -48,6 +48,15 @@ public class RedisPushStreamListMsgListener implements MessageListener {
 
     @Override
     public void onMessage(Message message, byte[] bytes) {
+        // 集群环境下只让一个 WVP 处理，避免多个实例同时插入触发唯一键冲突
+        String serverId = redisCatchStorage.chooseOneServer(null);
+        if (serverId == null) {
+            log.warn("[REDIS: 推流设备列表更新] 未获取到可用WVP，跳过本次消息");
+            return;
+        }
+        if (!userSetting.getServerId().equals(serverId)) {
+            return;
+        }
         log.info("[REDIS: 推流设备列表更新]： {}", new String(message.getBody()));
         taskQueue.offer(message);
     }
@@ -120,13 +129,20 @@ public class RedisPushStreamListMsgListener implements MessageListener {
                 if (!streamPushItemForSave.isEmpty()) {
                     log.info("添加{}条", streamPushItemForSave.size());
                     log.info(JSONObject.toJSONString(streamPushItemForSave));
-                    streamPushService.batchAdd(streamPushItemForSave);
-
+                    try {
+                        streamPushService.batchAdd(streamPushItemForSave);
+                    } catch (Exception e) {
+                        log.error("[REDIS消息-推流设备列表更新] 新增失败", e);
+                    }
                 }
                 if (!streamPushItemForUpdate.isEmpty()) {
                     log.info("修改{}条", streamPushItemForUpdate.size());
                     log.info(JSONObject.toJSONString(streamPushItemForUpdate));
-                    streamPushService.batchUpdateForRedisMsg(streamPushItemForUpdate);
+                    try {
+                        streamPushService.batchUpdateForRedisMsg(streamPushItemForUpdate);
+                    } catch (Exception e) {
+                        log.error("[REDIS消息-推流设备列表更新] 更新失败", e);
+                    }
                 }
             } catch (Exception e) {
                 log.warn("[REDIS消息-推流设备列表更新] 发现未处理的异常, \r\n{}", new String(msg.getBody()));

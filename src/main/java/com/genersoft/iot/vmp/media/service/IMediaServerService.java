@@ -162,7 +162,7 @@ public interface IMediaServerService {
 
     void setRecordSpeed(MediaServer mediaServer, String app, String stream, Integer speed, String schema);
 
-    DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo);
+    DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo, String downloadKey);
 
     void loadMP4File(MediaServer mediaServer, String app, String stream, String filePath, String fileName, ErrorCallback<StreamInfo> callback);
 

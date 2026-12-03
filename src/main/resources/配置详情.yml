@@ -279,6 +279,8 @@ user-settings:
     device-keepalive-time-max-count: 100
     # 设备心跳时间列表过期时间（小时），默认1，设置为0则永不过期
     device-keepalive-time-ttl-hours: 1
+    # 下载地址鉴权key有效期，单位秒，默认5
+    download-key-expire: 5
 
 # 关闭在线文档（生产环境建议关闭）
 springdoc:

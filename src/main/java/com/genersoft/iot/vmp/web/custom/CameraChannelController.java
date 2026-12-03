@@ -7,10 +7,12 @@ import com.genersoft.iot.vmp.conf.exception.ControllerException;
 import com.genersoft.iot.vmp.conf.security.JwtUtils;
 import com.genersoft.iot.vmp.gb28181.bean.CommonGBChannel;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
+import com.genersoft.iot.vmp.media.bean.RecordInfo;
 import com.genersoft.iot.vmp.media.service.IMediaServerService;
 import com.genersoft.iot.vmp.media.zlm.dto.StreamAuthorityInfo;
 import com.genersoft.iot.vmp.service.ICloudRecordService;
 import com.genersoft.iot.vmp.service.bean.CloudRecordItem;
+import com.genersoft.iot.vmp.service.bean.DownloadFileInfo;
 import com.genersoft.iot.vmp.service.bean.ErrorCallback;
 import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import com.genersoft.iot.vmp.storager.IRedisCatchStorage;
@@ -19,6 +21,7 @@ import com.genersoft.iot.vmp.streamPush.service.IStreamPushPlayService;
 import com.genersoft.iot.vmp.streamPush.service.IStreamPushService;
 import com.genersoft.iot.vmp.utils.DateUtil;
 import com.genersoft.iot.vmp.utils.HttpUtils;
+import com.genersoft.iot.vmp.utils.MediaServerUtils;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import com.genersoft.iot.vmp.vmanager.bean.StreamContent;
 import com.genersoft.iot.vmp.vmanager.bean.WVPResult;
@@ -603,8 +606,24 @@ public class CameraChannelController {
             for (CloudRecordItem cloudRecordItem : cloudRecordItemList) {
                 CloudRecordUrl cloudRecordUrl = new CloudRecordUrl();
                 cloudRecordUrl.setId(cloudRecordItem.getId());
-                cloudRecordUrl.setDownloadUrl(remoteHost + "/index/api/downloadFile?file_path=" + cloudRecordItem.getFilePath() + "&save_name=" + cloudRecordItem.getStream() + "_" + cloudRecordItem.getCallId() + "_" + DateUtil.timestampMsToUrlToyyyy_MM_dd_HH_mm_ss((long)cloudRecordItem.getStartTime()));
-                cloudRecordUrl.setPlayUrl(remoteHost + "/index/api/downloadFile?file_path=" + cloudRecordItem.getFilePath());
+                MediaServer recordMediaServer = mediaServerService.getOne(cloudRecordItem.getMediaServerId());
+                if (recordMediaServer == null) {
+                    recordMediaServer = mediaServer;
+                }
+                if (ObjectUtils.isEmpty(recordMediaServer.getStreamIp())) {
+                    recordMediaServer.setStreamIp(recordMediaServer.getIp());
+                }
+                RecordInfo recordInfo = RecordInfo.getInstance(cloudRecordItem);
+                // 下载地址和播放地址分别使用不同的鉴权key
+                DownloadFileInfo downloadFileInfo = mediaServerService.getDownloadFilePath(recordMediaServer,
+                        recordInfo, MediaServerUtils.createDownloadKey());
+                DownloadFileInfo playFileInfo = mediaServerService.getDownloadFilePath(recordMediaServer,
+                        recordInfo, MediaServerUtils.createDownloadKey());
+                String downloadUrl = replaceUrlHost(downloadFileInfo.getHttpPath(), remoteHost)
+                        + "&save_name=" + cloudRecordItem.getStream() + "_" + cloudRecordItem.getCallId() + "_"
+                        + DateUtil.timestampMsToUrlToyyyy_MM_dd_HH_mm_ss((long)cloudRecordItem.getStartTime());
+                cloudRecordUrl.setDownloadUrl(downloadUrl);
+                cloudRecordUrl.setPlayUrl(replaceUrlHost(playFileInfo.getHttpPath(), remoteHost));
                 cloudRecordUrlList.add(cloudRecordUrl);
             }
             cloudRecordUrlPageInfo.setList(cloudRecordUrlList);
@@ -634,5 +653,22 @@ public class CameraChannelController {
         return channelService.getMember(device);
     }
 
+    /**
+     * 使用指定的host替换下载地址中的协议、IP和端口
+     */
+    private String replaceUrlHost(String url, String remoteHost) {
+        if (ObjectUtils.isEmpty(url) || ObjectUtils.isEmpty(remoteHost)) {
+            return url;
+        }
+        int index = url.indexOf("/index/api/downloadFile");
+        if (index < 0) {
+            return url;
+        }
+        String base = remoteHost;
+        if (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + url.substring(index);
+    }
 
 }

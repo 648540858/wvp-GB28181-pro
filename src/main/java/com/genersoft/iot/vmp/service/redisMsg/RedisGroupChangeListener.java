@@ -7,12 +7,14 @@ import com.genersoft.iot.vmp.conf.UserSetting;
 import com.genersoft.iot.vmp.gb28181.bean.Group;
 import com.genersoft.iot.vmp.gb28181.bean.RedisGroupMessage;
 import com.genersoft.iot.vmp.gb28181.service.IGroupService;
+import com.genersoft.iot.vmp.storager.IRedisCatchStorage;
 import com.genersoft.iot.vmp.streamPush.service.IStreamPushService;
 import com.genersoft.iot.vmp.utils.DateUtil;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -41,6 +43,9 @@ public class RedisGroupChangeListener implements MessageListener {
     private IStreamPushService streamPushService;
 
     @Autowired
+    private IRedisCatchStorage redisCatchStorage;
+
+    @Autowired
     private UserSetting userSetting;
 
     @Autowired
@@ -50,6 +55,15 @@ public class RedisGroupChangeListener implements MessageListener {
 
     @Override
     public void onMessage(Message message, byte[] bytes) {
+        // 集群环境下只让一个 WVP 处理，避免多个实例重复写入分组和别名唯一键冲突
+        String serverId = redisCatchStorage.chooseOneServer(null);
+        if (serverId == null) {
+            log.warn("[REDIS-分组信息改变] 未获取到可用WVP，跳过本次消息");
+            return;
+        }
+        if (!userSetting.getServerId().equals(serverId)) {
+            return;
+        }
         log.info("[REDIS-分组信息改变] key： {}， ： {}", VideoManagerConstants.VM_MSG_GROUP_LIST_CHANGE, new String(message.getBody()));
         taskQueue.offer(message);
     }
@@ -120,7 +134,13 @@ public class RedisGroupChangeListener implements MessageListener {
                             }
                             group.setCreateTime(DateUtil.getNow());
                             group.setUpdateTime(DateUtil.getNow());
-                            groupService.add(group);
+                            try {
+                                groupService.add(group);
+                            } catch (DuplicateKeyException e) {
+                                // 集群内重复投递时可能被其他实例抢先写入，按已存在处理即可
+                                log.info("[REDIS消息-分组信息新增] 别名已被其他实例写入 {}，{}",
+                                        groupMessage.getGroupAlias(), groupMessage.getGroupName());
+                            }
 
                             break;
                         case "update":
@@ -135,7 +155,14 @@ public class RedisGroupChangeListener implements MessageListener {
                             }
                             group.setName(groupMessage.getGroupName());
                             group.setUpdateTime(DateUtil.getNow());
-                            if (groupMessage.getParentGAlias() != null) {
+                            // 顶级业务分组的 businessGroup 就是自身，不能再把自己设置为父节点
+                            boolean isTopGroup = (groupMessage.getTopGroupGAlias() != null
+                                    && groupMessage.getTopGroupGAlias().equals(groupMessage.getGroupAlias()))
+                                    || (group.getBusinessGroup() != null && group.getBusinessGroup().equals(group.getDeviceId()));
+                            if (isTopGroup) {
+                                group.setParentId(null);
+                                group.setParentDeviceId(null);
+                            } else if (groupMessage.getParentGAlias() != null) {
                                 Group parentGroup = groupService.queryGroupByAlias(groupMessage.getParentGAlias());
                                 if (parentGroup == null) {
                                     log.info("[REDIS消息-分组信息更新] 虚拟组织父节点信息未入库， {}", groupMessage.toString());

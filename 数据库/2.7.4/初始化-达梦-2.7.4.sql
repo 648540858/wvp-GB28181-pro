@@ -925,7 +925,8 @@ CREATE TABLE wvp_common_group
     update_time      varchar(50)  NOT NULL,
     civil_code       varchar(50) default null,
     alias            varchar(255) default null,
-    constraint uk_common_group_device_platform unique (device_id)
+    constraint uk_common_group_device_platform unique (device_id),
+    constraint uk_common_group_alias unique (alias)
 );
 COMMENT ON TABLE wvp_common_group IS '通用分组表，存储行业或组织结构';
 COMMENT ON COLUMN wvp_common_group.id IS '主键ID';

@@ -247,3 +247,22 @@ END; //
 DELIMITER ;
 call wvp_20260521();
 DROP PROCEDURE wvp_20260521;
+
+/*
+* 20261203 分组别名唯一约束
+*/
+DROP PROCEDURE IF EXISTS `wvp_20261203`;
+DELIMITER //  -- 重定义分隔符避免分号冲突
+CREATE PROCEDURE `wvp_20261203`()
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.statistics
+                   WHERE TABLE_SCHEMA = (SELECT DATABASE())
+                     AND TABLE_NAME = 'wvp_common_group'
+                     AND INDEX_NAME = 'uk_common_group_alias')
+    THEN
+        ALTER TABLE wvp_common_group ADD UNIQUE INDEX uk_common_group_alias (alias);
+    END IF;
+END; //
+DELIMITER ;
+call wvp_20261203();
+DROP PROCEDURE wvp_20261203;

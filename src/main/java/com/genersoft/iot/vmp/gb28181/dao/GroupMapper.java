@@ -281,7 +281,7 @@ public interface GroupMapper {
     @Delete("DELETE FROM wvp_platform_group WHERE group_id = #{groupId}")
     void deletePlatformGroup(@Param("groupId") int groupId);
 
-    @Select("SELECT * from wvp_common_group WHERE alias = #{alias} ")
+    @Select("SELECT * from wvp_common_group WHERE alias = #{alias} ORDER BY id LIMIT 1 ")
     CameraGroup queryGroupByAlias(@Param("alias") String alias);
 
     @Select("SELECT * from wvp_common_group WHERE alias = #{alias} and  business_group = #{businessGroup}")

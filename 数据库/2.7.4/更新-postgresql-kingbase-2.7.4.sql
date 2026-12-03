@@ -118,3 +118,8 @@ BEGIN
  END IF;
 END;
 $$;
+
+/*
+* 20261203 分组别名唯一约束
+*/
+CREATE UNIQUE INDEX IF NOT EXISTS uk_common_group_alias ON wvp_common_group (alias);

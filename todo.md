@@ -54,10 +54,12 @@
 
 ## P2
 
-- [ ] **分组增量变更没有选主**
+- [x] **分组增量变更没有选主**
   - 位置：`service/redisMsg/RedisGroupChangeListener.java:51-55, 79-123, 185-203`
   - `add` 时两个实例用随机编号插入同一个 alias，产生同别名不同编号的重复分组。
-  - 修复：加选主；或由 alias 生成确定性 `deviceId`；或给 alias 加唯一约束并 upsert。
+  - 修复：`RedisGroupChangeListener.onMessage` 增加单实例选主；`wvp_common_group.alias` 增加唯一索引；
+    `add` 捕获 `DuplicateKeyException` 按已存在处理；`queryGroupByAlias` 增加 `ORDER BY id LIMIT 1` 防御历史脏数据。
+  - 更新脚本直接创建唯一索引；如库里已有重复别名，需要先手工清理，否则建索引会失败。
 
 - [ ] **推流列表更新不覆盖元数据**
   - 位置：`service/redisMsg/RedisPushStreamListMsgListener.java:118-126`

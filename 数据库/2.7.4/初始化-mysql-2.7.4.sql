@@ -443,7 +443,8 @@ create table IF NOT EXISTS wvp_common_group
     update_time      varchar(50)  NOT NULL COMMENT '更新时间',
     civil_code       varchar(50) default null COMMENT '行政区划代码',
     alias            varchar(255) default null COMMENT '别名',
-    constraint uk_common_group_device_platform unique (device_id)
+    constraint uk_common_group_device_platform unique (device_id),
+    constraint uk_common_group_alias unique (alias)
 );
 
 -- 通用行政区域表

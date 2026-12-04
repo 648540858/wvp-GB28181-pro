@@ -506,7 +506,7 @@ public class ABLMediaNodeServerService implements IMediaNodeServerService {
     }
 
     @Override
-    public DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo, String downloadKey) {
+    public DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo) {
         // 将filePath作为独立参数传入，避免%符号解析问题
         String pathTemplate = "%s://%s:%s/%s/%s__ReplayFMP4RecordFile__%s?download_speed=16";
 
@@ -537,5 +537,11 @@ public class ABLMediaNodeServerService implements IMediaNodeServerService {
             );
         }
         return info;
+    }
+
+    @Override
+    public DownloadFileInfo getDownloadFilePathWithSecret(MediaServer mediaServer, RecordInfo recordInfo) {
+        // ABL 的下载地址不使用 ZLM secret
+        return getDownloadFilePath(mediaServer, recordInfo);
     }
 }

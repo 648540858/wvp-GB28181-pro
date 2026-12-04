@@ -299,10 +299,11 @@ export default {
         .then(data => {
           const link = document.createElement('a')
           link.target = '_blank'
+          const accessToken = encodeURIComponent(this.$store.getters.token)
           if (location.protocol === 'https:') {
-            link.href = data.httpsPath + '&save_name=' + file.fileName
+            link.href = data.httpsPath + '&save_name=' + file.fileName + '&access-token=' + accessToken
           } else {
-            link.href = data.httpPath + '&save_name=' + file.fileName
+            link.href = data.httpPath + '&save_name=' + file.fileName + '&access-token=' + accessToken
           }
           link.click()
         })

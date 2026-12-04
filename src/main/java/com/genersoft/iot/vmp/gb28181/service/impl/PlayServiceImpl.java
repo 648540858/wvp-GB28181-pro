@@ -36,7 +36,6 @@ import com.genersoft.iot.vmp.service.bean.*;
 import com.genersoft.iot.vmp.service.redisMsg.IRedisRpcPlayService;
 import com.genersoft.iot.vmp.storager.IRedisCatchStorage;
 import com.genersoft.iot.vmp.utils.DateUtil;
-import com.genersoft.iot.vmp.utils.MediaServerUtils;
 import com.genersoft.iot.vmp.vmanager.bean.AudioBroadcastResult;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import com.genersoft.iot.vmp.vmanager.bean.StreamContent;
@@ -1141,7 +1140,7 @@ public class PlayServiceImpl implements IPlayService {
                                 InviteInfo inviteInfoForNew = inviteStreamService.getInviteInfo(inviteInfo.getType()
                                         , inviteInfo.getChannelId(), inviteInfo.getStream());
                                 if (inviteInfoForNew != null && inviteInfoForNew.getStreamInfo() != null) {
-                                    // 下载地址在返回给前端时再生成，避免key提前过期
+                                    // 下载地址在返回给前端时再生成
                                     inviteInfoForNew.setDownloadRecordInfo(recordInfo);
                                     // 不可以马上移除会导致后续接口拿不到下载地址
                                     inviteStreamService.updateInviteInfo(inviteInfoForNew, 60*15L);
@@ -1189,7 +1188,7 @@ public class PlayServiceImpl implements IPlayService {
                 }
                 log.warn("[获取下载进度] 发现下载已经结束，直接从数据库获取到文件 {}/{}-{}", device.getDeviceId(), channel.getDeviceId(), stream);
                 DownloadFileInfo downloadFileInfo = mediaServerService.getDownloadFilePath(mediaServer,
-                        RecordInfo.getInstance(allList.get(0)), MediaServerUtils.createDownloadKey());
+                        RecordInfo.getInstance(allList.get(0)));
                 StreamInfo streamInfo = new StreamInfo();
                 streamInfo.setDownLoadFilePath(downloadFileInfo);
                 streamInfo.setApp(app);
@@ -1206,7 +1205,7 @@ public class PlayServiceImpl implements IPlayService {
         }
 
         if (inviteInfo.getStreamInfo().getProgress() == 1) {
-            // 下载地址在返回给前端时再生成，避免key提前过期
+            // 下载地址在返回给前端时再生成
             RecordInfo downloadRecordInfo = inviteInfo.getDownloadRecordInfo();
             if (downloadRecordInfo != null) {
                 MediaServer downloadMediaServer = inviteInfo.getStreamInfo().getMediaServer();
@@ -1215,7 +1214,7 @@ public class PlayServiceImpl implements IPlayService {
                 }
                 if (downloadMediaServer != null) {
                     DownloadFileInfo downloadFileInfo = mediaServerService.getDownloadFilePath(downloadMediaServer,
-                            downloadRecordInfo, MediaServerUtils.createDownloadKey());
+                            downloadRecordInfo);
                     inviteInfo.getStreamInfo().setDownLoadFilePath(downloadFileInfo);
                 }
             }

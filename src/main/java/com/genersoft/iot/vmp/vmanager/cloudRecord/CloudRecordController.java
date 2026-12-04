@@ -15,6 +15,7 @@ import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import com.genersoft.iot.vmp.streamPush.bean.BatchRemoveParam;
 import com.genersoft.iot.vmp.utils.DateUtil;
 import com.genersoft.iot.vmp.utils.HttpUtils;
+import com.genersoft.iot.vmp.utils.MediaServerUtils;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import com.genersoft.iot.vmp.vmanager.bean.StreamContent;
 import com.genersoft.iot.vmp.vmanager.bean.WVPResult;
@@ -247,7 +248,15 @@ public class CloudRecordController {
     @Operation(summary = "获取播放地址")
     @Parameter(name = "recordId", description = "录像记录的ID", required = true)
     public DownloadFileInfo getPlayUrlPath(@RequestParam(required = true) Integer recordId) {
-        return cloudRecordService.getPlayUrlPath(recordId);
+        DownloadFileInfo downloadFileInfo = cloudRecordService.getPlayUrlPath(recordId);
+        if (downloadFileInfo != null) {
+            // 流媒体 secret 属于敏感信息，返回给前端前移除
+            downloadFileInfo.setHttpPath(MediaServerUtils.removeSecret(downloadFileInfo.getHttpPath()));
+            downloadFileInfo.setHttpsPath(MediaServerUtils.removeSecret(downloadFileInfo.getHttpsPath()));
+            downloadFileInfo.setHttpDomainPath(MediaServerUtils.removeSecret(downloadFileInfo.getHttpDomainPath()));
+            downloadFileInfo.setHttpsDomainPath(MediaServerUtils.removeSecret(downloadFileInfo.getHttpsDomainPath()));
+        }
+        return downloadFileInfo;
     }
 
     @ResponseBody
@@ -597,9 +606,8 @@ public class CloudRecordController {
 //                cloudRecordUrl.setId(cloudRecordItem.getId());
 //                cloudRecordUrl.setDownloadUrl(remoteHost + "/index/api/downloadFile?file_path=" + cloudRecordItem.getFilePath()
 //                        + "&save_name=" + cloudRecordItem.getStream() + "_" + cloudRecordItem.getCallId() + "_" + DateUtil.timestampMsToUrlToyyyy_MM_dd_HH_mm_ss((long)cloudRecordItem.getStartTime())
-//                        + "&downloadKey=1111"
 //                );
-//                cloudRecordUrl.setPlayUrl(remoteHost + "/index/api/downloadFile?file_path=" + cloudRecordItem.getFilePath() + "&downloadKey=1111");
+//                cloudRecordUrl.setPlayUrl(remoteHost + "/index/api/downloadFile?file_path=" + cloudRecordItem.getFilePath());
 //                cloudRecordUrlList.add(cloudRecordUrl);
 //            }
 //            cloudRecordUrlPageInfo.setList(cloudRecordUrlList);

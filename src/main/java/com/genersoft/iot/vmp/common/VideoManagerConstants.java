@@ -55,14 +55,6 @@ public class VideoManagerConstants {
 	public static final String DRAW_THIN_PROCESS_PREFIX = "VMP_DRAW_THIN_PROCESS_";
 	public static final String RTP_AUTHENTICATE = "VMP_RTP_AUTHENTICATE";
 
-	/**
-	 * 文件下载鉴权key前缀
-	 */
-	public static final String DOWNLOAD_FILE_KEY_PREFIX = "VMP_DOWNLOAD_FILE_KEY:";
-
-
-
-
 	//************************** redis 消息*********************************
 
 	/**

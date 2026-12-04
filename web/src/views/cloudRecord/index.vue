@@ -253,11 +253,12 @@ export default {
         .then((data) => {
           const link = document.createElement('a')
           link.target = '_blank'
+          const accessToken = encodeURIComponent(this.$store.getters.token)
           if (location.protocol === 'https:') {
             if (data.httpsPath) {
-              link.href = data.httpsPath + '&save_name=' + row.fileName
+              link.href = data.httpsPath + '&save_name=' + row.fileName + '&access-token=' + accessToken
             }else if (data.httpPath){
-              link.href = data.httpPath + '&save_name=' + row.fileName
+              link.href = data.httpPath + '&save_name=' + row.fileName + '&access-token=' + accessToken
             }else {
               this.$message.error({
                 showClose: true,
@@ -266,9 +267,9 @@ export default {
             }
           } else {
             if (data.httpPath) {
-              link.href = data.httpPath + '&save_name=' + row.fileName
+              link.href = data.httpPath + '&save_name=' + row.fileName + '&access-token=' + accessToken
             }else if (data.httpsPath){
-              link.href = data.httpsPath + '&save_name=' + row.fileName
+              link.href = data.httpsPath + '&save_name=' + row.fileName + '&access-token=' + accessToken
             }else {
               this.$message.error({
                 showClose: true,
@@ -316,7 +317,8 @@ export default {
       const link = document.createElement('a')
       link.target = '_blank'
       let baseUri = (process.env.NODE_ENV === 'development') ? process.env.VUE_APP_BASE_API : process.env.VUE_APP_BASE_API
-      let downloadUrl = `${location.origin}${baseUri}/api/cloud/record/download/zip?ids=${idsStr}`
+      const accessToken = encodeURIComponent(this.$store.getters.token)
+      let downloadUrl = `${location.origin}${baseUri}/api/cloud/record/download/zip?ids=${idsStr}&access-token=${accessToken}`
       console.log(downloadUrl)
       link.href = downloadUrl
       link.click()

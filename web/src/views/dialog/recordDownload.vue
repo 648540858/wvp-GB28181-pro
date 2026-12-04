@@ -157,7 +157,9 @@ export default {
       // window.open(this.downloadFile )
 
       const x = new XMLHttpRequest()
-      x.open('GET', this.downloadFile, true)
+      const accessToken = encodeURIComponent(this.$store.getters.token)
+      const downloadUrl = this.downloadFile + (this.downloadFile.indexOf('?') > -1 ? '&' : '?') + 'access-token=' + accessToken
+      x.open('GET', downloadUrl, true)
       x.responseType = 'blob'
       x.onload = (e) => {
         const url = window.URL.createObjectURL(x.response)

@@ -19,7 +19,6 @@ import com.genersoft.iot.vmp.service.redisMsg.IRedisRpcPlayService;
 import com.genersoft.iot.vmp.storager.IRedisCatchStorage;
 import com.genersoft.iot.vmp.storager.dao.CloudRecordServiceMapper;
 import com.genersoft.iot.vmp.utils.DateUtil;
-import com.genersoft.iot.vmp.utils.MediaServerUtils;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import com.genersoft.iot.vmp.vmanager.cloudRecord.bean.CloudRecordUrl;
 import com.github.pagehelper.PageHelper;
@@ -249,9 +248,11 @@ public class CloudRecordServiceImpl implements ICloudRecordService {
         }
 
         MediaServer mediaServer = mediaServerService.getOne(recordItem.getMediaServerId());
+        if (mediaServer == null) {
+            throw new ControllerException(ErrorCode.ERROR100.getCode(), "未找到流媒体: " + recordItem.getMediaServerId());
+        }
 
-        return mediaServerService.getDownloadFilePath(mediaServer, RecordInfo.getInstance(recordItem),
-                MediaServerUtils.createDownloadKey());
+        return mediaServerService.getDownloadFilePathWithSecret(mediaServer, RecordInfo.getInstance(recordItem));
     }
 
     @Override
@@ -412,13 +413,21 @@ public class CloudRecordServiceImpl implements ICloudRecordService {
             cloudRecordUrl.setFileName(cloudRecordItem.getStartTime() + ".mp4");
             cloudRecordUrl.setFilePath(cloudRecordItem.getFilePath());
             if (!userSetting.getServerId().equals(cloudRecordItem.getServerId())) {
-                cloudRecordUrl.setDownloadUrl(redisRpcPlayService.getRecordPlayUrl(cloudRecordItem.getServerId(), cloudRecordItem.getId()).getHttpPath());
+                DownloadFileInfo remoteFileInfo = redisRpcPlayService.getRecordPlayUrl(cloudRecordItem.getServerId(), cloudRecordItem.getId());
+                if (remoteFileInfo != null) {
+                    cloudRecordUrl.setDownloadUrl(ObjectUtils.isEmpty(remoteFileInfo.getHttpPath())
+                            ? remoteFileInfo.getHttpsPath() : remoteFileInfo.getHttpPath());
+                }
             }else {
                 MediaServer mediaServer = mediaServerService.getOne(cloudRecordItem.getMediaServerId());
+                if (mediaServer == null) {
+                    throw new ControllerException(ErrorCode.ERROR100.getCode(), "未找到流媒体: " + cloudRecordItem.getMediaServerId());
+                }
                 mediaServer.setStreamIp(mediaServer.getIp());
-                DownloadFileInfo downloadFilePath = mediaServerService.getDownloadFilePath(mediaServer,
-                        RecordInfo.getInstance(cloudRecordItem), MediaServerUtils.createDownloadKey());
-                cloudRecordUrl.setDownloadUrl(downloadFilePath.getHttpPath());
+                DownloadFileInfo downloadFilePath = mediaServerService.getDownloadFilePathWithSecret(mediaServer,
+                        RecordInfo.getInstance(cloudRecordItem));
+                cloudRecordUrl.setDownloadUrl(ObjectUtils.isEmpty(downloadFilePath.getHttpPath())
+                        ? downloadFilePath.getHttpsPath() : downloadFilePath.getHttpPath());
             }
             resultList.add(cloudRecordUrl);
         }

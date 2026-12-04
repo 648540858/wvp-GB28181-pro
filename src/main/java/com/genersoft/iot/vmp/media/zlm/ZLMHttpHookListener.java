@@ -2,10 +2,11 @@ package com.genersoft.iot.vmp.media.zlm;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
-import com.genersoft.iot.vmp.common.VideoManagerConstants;
 import com.genersoft.iot.vmp.common.enums.MediaStreamUtil;
 import com.genersoft.iot.vmp.conf.MediaConfig;
 import com.genersoft.iot.vmp.conf.UserSetting;
+import com.genersoft.iot.vmp.conf.security.JwtUtils;
+import com.genersoft.iot.vmp.conf.security.dto.JwtUser;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
 import com.genersoft.iot.vmp.media.bean.ResultForOnPublish;
 import com.genersoft.iot.vmp.media.event.media.*;
@@ -21,7 +22,6 @@ import io.swagger.v3.oas.annotations.Hidden;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.util.ObjectUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -58,9 +58,6 @@ public class ZLMHttpHookListener {
     @Autowired
     private ApplicationEventPublisher applicationEventPublisher;
 
-    @Autowired
-    private StringRedisTemplate stringRedisTemplate;
-
 
     /**
      * 服务器定时上报时间，上报间隔可配置，默认10s上报一次
@@ -89,18 +86,34 @@ public class ZLMHttpHookListener {
     public HookResult onHttpAccess(@RequestBody OnPlayHookParam param) {
 
         Map<String, String> paramMap = MediaServerUtils.urlParamToMap(param.getParams());
-        String downloadKey = paramMap.get("downloadKey");
-        if (ObjectUtils.isEmpty(downloadKey)) {
-            log.info("[ZLM HOOK] 文件访问鉴权失败，缺少downloadKey：{}", param);
+
+        // secret 优先级最高，携带 secret 时只校验 secret
+        String secret = paramMap.get("secret");
+        if (!ObjectUtils.isEmpty(secret)) {
+            MediaServer mediaServer = mediaServerService.getOne(param.getMediaServerId());
+            if (mediaServer != null && secret.equals(mediaServer.getSecret())) {
+                log.info("[ZLM HOOK] 文件访问鉴权成功(secret)：{}", param.getMediaServerId());
+                return HookResult.SUCCESS();
+            }
+            log.info("[ZLM HOOK] 文件访问鉴权失败，secret错误：{}", param.getMediaServerId());
             return new HookResult(401, "Unauthorized");
         }
-        String filePath = stringRedisTemplate.opsForValue()
-                .getAndDelete(VideoManagerConstants.DOWNLOAD_FILE_KEY_PREFIX + downloadKey);
-        if (filePath == null) {
-            log.info("[ZLM HOOK] 文件访问鉴权失败，downloadKey不存在或已过期：{}", downloadKey);
+
+        // 未携带 secret 时，允许使用 WVP 的 access-token 鉴权
+        String accessToken = paramMap.get(JwtUtils.getHeader());
+        if (!ObjectUtils.isEmpty(accessToken)) {
+            JwtUser jwtUser = JwtUtils.verifyToken(accessToken);
+            if (jwtUser.getStatus() == JwtUser.TokenStatus.NORMAL
+                    || jwtUser.getStatus() == JwtUser.TokenStatus.EXPIRING_SOON) {
+                log.info("[ZLM HOOK] 文件访问鉴权成功(access-token)：{}", param.getMediaServerId());
+                return HookResult.SUCCESS();
+            }
+            log.info("[ZLM HOOK] 文件访问鉴权失败，access-token无效：{}", param.getMediaServerId());
             return new HookResult(401, "Unauthorized");
         }
-        return HookResult.SUCCESS();
+
+        log.info("[ZLM HOOK] 文件访问鉴权失败，缺少secret或access-token：{}", param.getMediaServerId());
+        return new HookResult(401, "Unauthorized");
     }
 
     /**

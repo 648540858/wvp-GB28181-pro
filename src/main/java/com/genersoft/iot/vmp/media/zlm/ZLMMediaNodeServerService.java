@@ -5,7 +5,6 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.genersoft.iot.vmp.common.CommonCallback;
 import com.genersoft.iot.vmp.common.StreamInfo;
-import com.genersoft.iot.vmp.common.VideoManagerConstants;
 import com.genersoft.iot.vmp.common.enums.MediaStreamUtil;
 import com.genersoft.iot.vmp.conf.UserSetting;
 import com.genersoft.iot.vmp.conf.exception.ControllerException;
@@ -27,11 +26,11 @@ import com.genersoft.iot.vmp.vmanager.bean.WVPResult;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.ObjectUtils;
 
-import java.time.Duration;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 @Slf4j
@@ -50,9 +49,6 @@ public class ZLMMediaNodeServerService implements IMediaNodeServerService {
 
     @Autowired
     private HookSubscribe subscribe;
-
-    @Autowired
-    private StringRedisTemplate stringRedisTemplate;
 
     @Override
     public int createRTPServer(MediaServer mediaServer, String app, String stream, long ssrc, Integer port, Boolean onlyAuto, Boolean disableAudio, Boolean reUsePort, Integer tcpMode) {
@@ -598,21 +594,20 @@ public class ZLMMediaNodeServerService implements IMediaNodeServerService {
     }
 
     @Override
-    public DownloadFileInfo getDownloadFilePath(MediaServer mediaServerItem, RecordInfo recordInfo, String downloadKey) {
+    public DownloadFileInfo getDownloadFilePath(MediaServer mediaServerItem, RecordInfo recordInfo) {
+        return buildDownloadFilePath(mediaServerItem, recordInfo, null);
+    }
 
+    @Override
+    public DownloadFileInfo getDownloadFilePathWithSecret(MediaServer mediaServerItem, RecordInfo recordInfo) {
+        return buildDownloadFilePath(mediaServerItem, recordInfo, mediaServerItem.getSecret());
+    }
+
+    private DownloadFileInfo buildDownloadFilePath(MediaServer mediaServerItem, RecordInfo recordInfo, String secret) {
         // 将filePath作为独立参数传入，避免%符号解析问题
         String pathTemplate = "%s://%s:%s/index/api/downloadFile?file_path=%s";
-
-        if (!ObjectUtils.isEmpty(downloadKey)) {
-            int expire = userSetting.getDownloadKeyExpire();
-            if (expire <= 0) {
-                expire = 5;
-            }
-            stringRedisTemplate.opsForValue().set(
-                    VideoManagerConstants.DOWNLOAD_FILE_KEY_PREFIX + downloadKey,
-                    recordInfo.getFilePath(),
-                    Duration.ofSeconds(expire));
-            pathTemplate = pathTemplate + "&downloadKey=" + downloadKey;
+        if (!ObjectUtils.isEmpty(secret)) {
+            pathTemplate = pathTemplate + "&secret=" + URLEncoder.encode(secret, StandardCharsets.UTF_8);
         }
 
         DownloadFileInfo info = new DownloadFileInfo();

@@ -912,12 +912,23 @@ public class MediaServerServiceImpl implements IMediaServerService {
     }
 
     @Override
-    public DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo, String downloadKey) {
+    public DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo) {
+        IMediaNodeServerService mediaNodeServerService = getMediaNodeServerService(mediaServer);
+        return mediaNodeServerService.getDownloadFilePath(mediaServer, recordInfo);
+    }
+
+    @Override
+    public DownloadFileInfo getDownloadFilePathWithSecret(MediaServer mediaServer, RecordInfo recordInfo) {
+        IMediaNodeServerService mediaNodeServerService = getMediaNodeServerService(mediaServer);
+        return mediaNodeServerService.getDownloadFilePathWithSecret(mediaServer, recordInfo);
+    }
+
+    private IMediaNodeServerService getMediaNodeServerService(MediaServer mediaServer) {
         IMediaNodeServerService mediaNodeServerService = nodeServerServiceMap.get(mediaServer.getType());
         if (mediaNodeServerService == null) {
             log.info("[getDownloadFilePath] 失败, mediaServer的类型： {}，未找到对应的实现类", mediaServer.getType());
             throw new ControllerException(ErrorCode.ERROR100.getCode(), "未找到mediaServer对应的实现类");
         }
-        return mediaNodeServerService.getDownloadFilePath(mediaServer, recordInfo, downloadKey);
+        return mediaNodeServerService;
     }
 }

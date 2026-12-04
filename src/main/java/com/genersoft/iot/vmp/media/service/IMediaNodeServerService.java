@@ -84,7 +84,15 @@ public interface IMediaNodeServerService {
 
     void setRecordSpeed(MediaServer mediaServer, String app, String stream, Integer speed, String schema);
 
-    DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo, String downloadKey);
+    /**
+     * 获取用于返回给前端的下载地址，不包含流媒体 secret
+     */
+    DownloadFileInfo getDownloadFilePath(MediaServer mediaServer, RecordInfo recordInfo);
+
+    /**
+     * 获取服务端内部使用的下载地址，包含流媒体 secret
+     */
+    DownloadFileInfo getDownloadFilePathWithSecret(MediaServer mediaServer, RecordInfo recordInfo);
 
     StreamInfo getStreamInfoByAppAndStream(MediaServer mediaServer, String app, String stream, MediaInfo mediaInfo, String addr, String callId, boolean isPlay);
 

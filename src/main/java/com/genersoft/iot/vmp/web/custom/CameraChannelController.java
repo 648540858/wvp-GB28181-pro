@@ -609,10 +609,18 @@ public class CameraChannelController {
     @GetMapping("/record/mp4")
     @Operation(summary = "获取录像MP4文件", security = @SecurityRequirement(name = JwtUtils.HEADER))
     @Parameter(name = "recordId", description = "录像记录ID", required = true)
+    @Parameter(name = "callId", description = "每次录像的唯一标识，置空则查询全部流媒体", required = true)
     public void getRecordMp4(HttpServletRequest request, HttpServletResponse response,
-                             @RequestParam(required = true) Integer recordId) {
+                             @RequestParam(required = true) Integer recordId,
+                             @RequestParam(required = true) String callId) {
         log.info("[云端录像] 代理获取MP4，recordId={}", recordId);
-        DownloadFileInfo downloadFileInfo = cloudRecordService.getPlayUrlPath(recordId);
+        if (recordId == null) {
+            throw new ControllerException(ErrorCode.ERROR100.getCode(), "recordId不能为空");
+        }
+        if (callId == null) {
+            throw new ControllerException(ErrorCode.ERROR100.getCode(), "callId不能为空");
+        }
+        DownloadFileInfo downloadFileInfo = cloudRecordService.getPlayUrlPathWithCallId(recordId, callId);
         if (downloadFileInfo == null) {
             throw new ControllerException(ErrorCode.ERROR100.getCode(), "未找到录像文件");
         }

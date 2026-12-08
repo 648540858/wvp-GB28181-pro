@@ -130,6 +130,13 @@ public interface CloudRecordServiceMapper {
     @Select(" <script>" +
             "select *" +
             " from wvp_cloud_record " +
+            "where id = #{id} and call_id = #{callId}" +
+            " </script>")
+    CloudRecordItem queryByIdAndCallId(@Param("id") Integer id, @Param("callId") String callId);
+
+    @Select(" <script>" +
+            "select *" +
+            " from wvp_cloud_record " +
             " where app=#{app} and stream=#{stream} and file_name = #{fileName} " +
             " </script>")
     CloudRecordItem getListByFileName(@Param("app") String app, @Param("stream") String stream, @Param("fileName") String fileName);

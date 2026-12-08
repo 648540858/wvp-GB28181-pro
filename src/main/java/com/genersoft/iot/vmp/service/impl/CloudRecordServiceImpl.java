@@ -240,11 +240,22 @@ public class CloudRecordServiceImpl implements ICloudRecordService {
     @Override
     public DownloadFileInfo getPlayUrlPath(Integer recordId) {
         CloudRecordItem recordItem = cloudRecordServiceMapper.queryOne(recordId);
+        return getPlayUrlPath(recordItem);
+    }
+
+    @Override
+    public DownloadFileInfo getPlayUrlPathWithCallId(Integer recordId, String callId) {
+        CloudRecordItem recordItem = cloudRecordServiceMapper.queryByIdAndCallId(recordId, callId);
+        return getPlayUrlPath(recordItem);
+    }
+
+    public DownloadFileInfo getPlayUrlPath(CloudRecordItem recordItem) {
+
         if (recordItem == null) {
             throw new ControllerException(ErrorCode.ERROR400.getCode(), "资源不存在");
         }
         if (!userSetting.getServerId().equals(recordItem.getServerId())) {
-            return redisRpcPlayService.getRecordPlayUrl(recordItem.getServerId(), recordId);
+            return redisRpcPlayService.getRecordPlayUrl(recordItem.getServerId(), recordItem.getId());
         }
 
         MediaServer mediaServer = mediaServerService.getOne(recordItem.getMediaServerId());

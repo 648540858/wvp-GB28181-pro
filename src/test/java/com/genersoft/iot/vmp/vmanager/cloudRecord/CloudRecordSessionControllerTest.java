@@ -5,6 +5,7 @@ import com.genersoft.iot.vmp.conf.GlobalExceptionHandler;
 import com.genersoft.iot.vmp.conf.GlobalResponseAdvice;
 import com.genersoft.iot.vmp.conf.UserSetting;
 import com.genersoft.iot.vmp.conf.exception.ControllerException;
+import com.genersoft.iot.vmp.media.bean.MediaInfo;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
 import com.genersoft.iot.vmp.service.ICloudRecordSessionService;
 import com.genersoft.iot.vmp.storager.dao.dto.User;
@@ -187,6 +188,7 @@ class CloudRecordSessionControllerTest {
                 .andExpect(jsonPath("$.data.playback.app").value("mp4_record"))
                 .andExpect(jsonPath("$.data.playback.mediaServerId").value("synthetic-zlm"))
                 .andExpect(jsonPath("$.data.playback.mediaServer").doesNotExist())
+                .andExpect(jsonPath("$.data.playback.mediaInfo.mediaServer").doesNotExist())
                 .andExpect(content().string(not(containsString("synthetic-secret"))))
                 .andReturn();
         String json = result.getResponse().getContentAsString();
@@ -227,10 +229,15 @@ class CloudRecordSessionControllerTest {
         node.setId("synthetic-zlm");
         node.setSecret("synthetic-secret");
         node.setRecordPath("/private/source.mp4");
+        MediaInfo mediaInfo = new MediaInfo();
+        mediaInfo.setApp("mp4_record");
+        mediaInfo.setStream("synthetic-stream");
+        mediaInfo.setMediaServer(node);
         StreamInfo info = new StreamInfo();
         info.setApp("mp4_record");
         info.setStream("synthetic-stream");
         info.setMediaServer(node);
+        info.setMediaInfo(mediaInfo);
         CloudRecordSessionContent content = new CloudRecordSessionContent();
         content.setSessionId(sessionId);
         content.setCloudRecordId(21);

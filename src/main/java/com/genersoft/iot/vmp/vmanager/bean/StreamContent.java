@@ -1,7 +1,6 @@
 package com.genersoft.iot.vmp.vmanager.bean;
 
 import com.genersoft.iot.vmp.common.StreamInfo;
-import com.genersoft.iot.vmp.media.bean.MediaInfo;
 import com.genersoft.iot.vmp.service.bean.DownloadFileInfo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -89,7 +88,7 @@ public class StreamContent {
     private String mediaServerId;
 
     @Schema(description = "流编码信息")
-    private MediaInfo mediaInfo;
+    private MediaInfoContent mediaInfo;
 
     @Schema(description = "开始时间")
     private String startTime;
@@ -187,7 +186,7 @@ public class StreamContent {
             this.mediaServerId = streamInfo.getMediaServer().getId();
         }
 
-        this.mediaInfo = streamInfo.getMediaInfo();
+        this.mediaInfo = MediaInfoContent.from(streamInfo.getMediaInfo());
         this.startTime = streamInfo.getStartTime();
         this.endTime = streamInfo.getEndTime();
         this.progress = streamInfo.getProgress();

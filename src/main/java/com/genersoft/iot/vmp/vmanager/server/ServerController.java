@@ -12,7 +12,6 @@ import com.genersoft.iot.vmp.conf.security.JwtUtils;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceChannelService;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceService;
 import com.genersoft.iot.vmp.jt1078.config.JT1078Config;
-import com.genersoft.iot.vmp.media.bean.MediaInfo;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
 import com.genersoft.iot.vmp.media.event.mediaServer.MediaServerChangeEvent;
 import com.genersoft.iot.vmp.media.service.IMediaServerService;
@@ -233,12 +232,12 @@ public class ServerController {
     @Parameter(name = "mediaServerId", description = "流媒体ID", required = true)
     @GetMapping(value = "/media_server/media_info")
     @ResponseBody
-    public MediaInfo getMediaInfo(String app, String stream, String mediaServerId) {
+    public MediaInfoContent getMediaInfo(String app, String stream, String mediaServerId) {
         MediaServer mediaServer = mediaServerService.getOneFromCluster(mediaServerId);
         if (mediaServer == null) {
             throw new ControllerException(ErrorCode.ERROR100.getCode(), "流媒体不存在");
         }
-        return mediaServerService.getMediaInfo(mediaServer, app, stream);
+        return MediaInfoContent.from(mediaServerService.getMediaInfo(mediaServer, app, stream));
     }
 
 

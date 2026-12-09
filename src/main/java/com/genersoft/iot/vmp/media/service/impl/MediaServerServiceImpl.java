@@ -516,7 +516,7 @@ public class MediaServerServiceImpl implements IMediaServerService {
         mediaServerMapper.delOne(mediaServer.getId(), userSetting.getServerId());
         redisTemplate.opsForZSet().remove(VideoManagerConstants.ONLINE_MEDIA_SERVERS_PREFIX + userSetting.getServerId(), mediaServer.getId());
         String key = VideoManagerConstants.MEDIA_SERVER_PREFIX + userSetting.getServerId();
-        redisTemplate.delete(key);
+        redisTemplate.opsForHash().delete(key, mediaServer.getId());
         // 发送节点移除通知
         MediaServerDeleteEvent event = new MediaServerDeleteEvent(this);
         event.setMediaServer(mediaServer);

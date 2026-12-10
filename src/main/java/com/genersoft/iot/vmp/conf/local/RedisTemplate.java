@@ -264,6 +264,13 @@ public class RedisTemplate<K, V> {
             return delegate != null ? delegate.opsForValue().get(key) : (V) store.get(String.valueOf(key));
         }
 
+        public V getAndDelete(K key) {
+            if (delegate != null) {
+                return delegate.opsForValue().getAndDelete(key);
+            }
+            return (V) store.getAndDelete(String.valueOf(key));
+        }
+
         public Long increment(K key, long delta) {
             return delegate != null
                     ? delegate.opsForValue().increment(key, delta)

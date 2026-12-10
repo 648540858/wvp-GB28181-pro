@@ -183,6 +183,29 @@ public class InMemoryStore {
         return entry.data;
     }
 
+    /**
+     * 原子读取并删除：写锁内先取数据再移除键，避免两个线程同时取到同一键的竞态。
+     * 键不存在或已过期时返回 null，与 Redis GETDEL 语义一致。
+     */
+    public Object getAndDelete(String key) {
+        writeLock.lock();
+        try {
+            Entry entry = store.get(key);
+            if (entry == null) {
+                return null;
+            }
+            if (entry.expireAt != NO_EXPIRE && entry.expireAt <= System.currentTimeMillis()) {
+                store.remove(key);
+                return null;
+            }
+            Object data = entry.data;
+            store.remove(key);
+            return data;
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
     public Long increment(String key, long delta) {
         writeLock.lock();
         try {

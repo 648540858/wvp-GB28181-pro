@@ -517,7 +517,7 @@ public class DeviceChannelServiceImpl implements IDeviceChannelService {
     }
 
     @Override
-    public PageInfo<DeviceChannel> queryStreamChannels(String mediaServerId, String query, int page, int count) {
+    public PageInfo<StreamChannelRow> queryStreamChannels(String mediaServerId, String query, int page, int count) {
         if (query != null) {
             query = query.replaceAll("/", "//")
                     .replaceAll("%", "/%")
@@ -540,12 +540,12 @@ public class DeviceChannelServiceImpl implements IDeviceChannelService {
                 channelMap.put(channel.getId(), channel);
             }
         }
-        List<DeviceChannel> rows = new ArrayList<>();
+        List<StreamChannelRow> rows = new ArrayList<>();
         for (InviteInfo inviteInfo : inviteInfoList) {
             DeviceChannel channel = channelMap.get(inviteInfo.getChannelId());
-            DeviceChannel row;
+            StreamChannelRow row;
             if (channel != null) {
-                row = new DeviceChannel();
+                row = new StreamChannelRow();
                 row.setId(channel.getId());
                 row.setParentDeviceId(channel.getParentDeviceId());
                 row.setParentName(channel.getParentName());
@@ -557,7 +557,7 @@ public class DeviceChannelServiceImpl implements IDeviceChannelService {
                 }
             } else if (query == null) {
                 // 通道已删除但会话仍残留在 Redis 中，保留占位行以维持列表与会话计数一致
-                row = new DeviceChannel();
+                row = new StreamChannelRow();
                 row.setId(inviteInfo.getChannelId());
                 row.setChannelDeleted(true);
             } else {
@@ -575,7 +575,7 @@ public class DeviceChannelServiceImpl implements IDeviceChannelService {
         }
         // Redis Hash 的遍历顺序不保证稳定，排序后再分页，避免翻页重复或遗漏
         rows.sort(Comparator
-                .comparing(DeviceChannel::isChannelDeleted)
+                .comparing(StreamChannelRow::isChannelDeleted)
                 .thenComparing(row -> row.getParentDeviceId() == null ? "" : row.getParentDeviceId())
                 .thenComparing(row -> row.getDeviceId() == null ? "" : row.getDeviceId())
                 .thenComparing(row -> row.getInviteType() == null ? "" : row.getInviteType())
@@ -583,18 +583,18 @@ public class DeviceChannelServiceImpl implements IDeviceChannelService {
         return buildPageInfo(rows, page, count);
     }
 
-    private PageInfo<DeviceChannel> buildPageInfo(List<DeviceChannel> rows, int page, int count) {
+    private PageInfo<StreamChannelRow> buildPageInfo(List<StreamChannelRow> rows, int page, int count) {
         if (page <= 0) {
             page = 1;
         }
         if (count <= 0) {
             count = 10;
         }
-        PageInfo<DeviceChannel> pageInfo = new PageInfo<>();
+        PageInfo<StreamChannelRow> pageInfo = new PageInfo<>();
         int total = rows.size();
         int pages = total == 0 ? 0 : (total + count - 1) / count;
         int fromIndex = (page - 1) * count;
-        List<DeviceChannel> list;
+        List<StreamChannelRow> list;
         if (total == 0 || fromIndex >= total) {
             list = new ArrayList<>();
         } else {

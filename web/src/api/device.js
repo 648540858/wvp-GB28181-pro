@@ -177,7 +177,7 @@ export function queryHasStreamChannels(params) {
   const {page, count, query, mediaServerId} = params
   return request({
     method: 'get',
-    url: `/api/device/query/streams`,
+    url: `/api/device/query/stream_channels`,
     params: {
       page: page,
       count: count,

@@ -7,6 +7,7 @@ import com.genersoft.iot.vmp.conf.exception.ControllerException;
 import com.genersoft.iot.vmp.conf.security.JwtUtils;
 import com.genersoft.iot.vmp.gb28181.bean.Device;
 import com.genersoft.iot.vmp.gb28181.bean.DeviceChannel;
+import com.genersoft.iot.vmp.gb28181.bean.StreamChannelRow;
 import com.genersoft.iot.vmp.gb28181.bean.SyncStatus;
 import com.genersoft.iot.vmp.gb28181.bean.TimeStatistics;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceChannelService;
@@ -116,22 +117,29 @@ public class DeviceQuery {
 	}
 
 	@GetMapping("/streams")
-	@Operation(summary = "分页查询存在流的通道", security = @SecurityRequirement(name = JwtUtils.HEADER))
+	@Operation(summary = "分页查询存在流的通道（DB 通道查询）", security = @SecurityRequirement(name = JwtUtils.HEADER))
 	@Parameter(name = "page", description = "当前页", required = true)
 	@Parameter(name = "count", description = "每页查询数量", required = true)
 	@Parameter(name = "query", description = "查询内容")
-	@Parameter(name = "mediaServerId", description = "媒体节点ID")
 	public PageInfo<DeviceChannel> streamChannels(int page, int count,
-												  @RequestParam(required = false) String query,
-												  @RequestParam(required = false) String mediaServerId) {
+												  @RequestParam(required = false) String query) {
 		if (ObjectUtils.isEmpty(query)) {
 			query = null;
 		}
-		if (ObjectUtils.isEmpty(mediaServerId)) {
-			mediaServerId = null;
-		}
-		if (mediaServerId == null) {
-			return deviceChannelService.queryChannels(query, true, null, null, true, page, count);
+		return deviceChannelService.queryChannels(query, true, null, null, true, page, count);
+	}
+
+	@GetMapping("/stream_channels")
+	@Operation(summary = "分页查询收流会话通道（Redis 收流会话）", security = @SecurityRequirement(name = JwtUtils.HEADER))
+	@Parameter(name = "page", description = "当前页", required = true)
+	@Parameter(name = "count", description = "每页查询数量", required = true)
+	@Parameter(name = "query", description = "查询内容")
+	@Parameter(name = "mediaServerId", description = "媒体节点ID", required = true)
+	public PageInfo<StreamChannelRow> streamChannelRows(int page, int count,
+												  @RequestParam(required = false) String query,
+												  @RequestParam(required = true) String mediaServerId) {
+		if (ObjectUtils.isEmpty(query)) {
+			query = null;
 		}
 		return deviceChannelService.queryStreamChannels(mediaServerId, query, page, count);
 	}

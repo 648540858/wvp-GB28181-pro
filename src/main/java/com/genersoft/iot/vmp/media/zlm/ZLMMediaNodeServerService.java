@@ -706,6 +706,12 @@ public class ZLMMediaNodeServerService implements IMediaNodeServerService {
         streamInfoResult.setRtc(addr, mediaServer.getHttpPort(), mediaServer.getHttpSSlPort(), app,  stream, callIdParam, isPlay);
 
         streamInfoResult.setMediaInfo(mediaInfo);
+        if (mediaInfo != null) {
+            if (mediaInfo.getOriginType() != null) {
+                streamInfoResult.setOriginType(mediaInfo.getOriginType());
+            }
+            streamInfoResult.setOriginTypeStr(mediaInfo.getOriginTypeStr());
+        }
 
         if (!MediaStreamUtil.GB28181_BROADCAST.equalsIgnoreCase(app) && !ObjectUtils.isEmpty(mediaServer.getTranscodeSuffix()) && !"null".equalsIgnoreCase(mediaServer.getTranscodeSuffix())) {
             String newStream = stream + "_" + mediaServer.getTranscodeSuffix();

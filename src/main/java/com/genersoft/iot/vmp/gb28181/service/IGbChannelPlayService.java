@@ -26,6 +26,11 @@ public interface IGbChannelPlayService {
 
     void play(CommonGBChannel channel, Platform platform, Boolean record, ErrorCallback<StreamInfo> callback);
 
+    /**
+     * 点播等待超时后的清理。
+     */
+    void playTimeout(CommonGBChannel channel);
+
     void stopPlayback(CommonGBChannel channel, String stream);
 
     void stopDownload(CommonGBChannel channel, String stream);

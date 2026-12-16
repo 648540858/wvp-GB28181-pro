@@ -113,9 +113,7 @@ public class ApiStreamController {
             JSONObject resultJSON = new JSONObject();
             resultJSON.put("error","timeout");
             result.setResult(resultJSON);
-            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, deviceChannel.getId());
-            deviceChannelService.stopPlay(deviceChannel.getId());
-            // 清理RTP server
+            playService.playTimeout(device, deviceChannel);
         });
 
         MediaServer newMediaServerItem = playService.getNewMediaServerItem(device);

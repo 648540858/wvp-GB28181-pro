@@ -4,6 +4,8 @@ import com.alibaba.fastjson2.JSON;
 import com.genersoft.iot.vmp.conf.exception.ControllerException;
 import com.genersoft.iot.vmp.media.abl.bean.ABLResult;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
+import com.genersoft.iot.vmp.media.exception.MediaServerOperationException;
+import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import okhttp3.*;
 import org.jetbrains.annotations.NotNull;
@@ -328,15 +330,22 @@ public class ABLRESTfulUtils {
 
         String response = sendPost(mediaServer, "openRtpServer", param, null);
         if (response == null) {
-            return 0;
-        }else {
-            ABLResult ablResult = JSON.parseObject(response, ABLResult.class);
-            if (ablResult.getCode() == 0) {
-                return ablResult.getPort();
-            }else {
-                return 0;
-            }
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: ABL openRtpServer无响应");
         }
+        ABLResult ablResult = JSON.parseObject(response, ABLResult.class);
+        if (ablResult == null) {
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: 解析ABL openRtpServer响应失败");
+        }
+        if (ablResult.getCode() != 0) {
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: 创建RTP Server失败, " + ablResult.getMemo());
+        }
+        return ablResult.getPort();
     }
 
     public ABLResult closeStreams(MediaServer mediaServerItem, String app, String stream) {

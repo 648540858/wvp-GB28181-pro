@@ -1,6 +1,7 @@
 package com.genersoft.iot.vmp.conf;
 
 import com.genersoft.iot.vmp.conf.exception.ControllerException;
+import com.genersoft.iot.vmp.gb28181.bean.PlayException;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import com.genersoft.iot.vmp.vmanager.bean.WVPResult;
 import lombok.extern.slf4j.Slf4j;
@@ -107,6 +108,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ControllerException.class)
     @ResponseStatus(HttpStatus.OK)
     public ResponseEntity<WVPResult<String>> exceptionHandler(ControllerException e) {
+        return new ResponseEntity<>(WVPResult.fail(e.getCode(), e.getMsg()), HttpStatus.OK);
+    }
+
+    @ExceptionHandler(PlayException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public ResponseEntity<WVPResult<String>> exceptionHandler(PlayException e) {
         return new ResponseEntity<>(WVPResult.fail(e.getCode(), e.getMsg()), HttpStatus.OK);
     }
 

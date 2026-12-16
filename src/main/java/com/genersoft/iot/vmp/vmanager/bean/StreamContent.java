@@ -89,7 +89,7 @@ public class StreamContent {
     private String mediaServerId;
 
     @Schema(description = "流编码信息")
-    private MediaInfo mediaInfo;
+    private MediaInfoContent mediaInfo;
 
     @Schema(description = "开始时间")
     private String startTime;
@@ -187,7 +187,7 @@ public class StreamContent {
             this.mediaServerId = streamInfo.getMediaServer().getId();
         }
 
-        this.mediaInfo = streamInfo.getMediaInfo();
+        this.mediaInfo = MediaInfoContent.from(streamInfo.getMediaInfo());
         this.startTime = streamInfo.getStartTime();
         this.endTime = streamInfo.getEndTime();
         this.progress = streamInfo.getProgress();

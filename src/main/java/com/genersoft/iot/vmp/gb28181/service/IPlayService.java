@@ -72,6 +72,16 @@ public interface IPlayService {
 
     void stop(InviteInfo inviteInfo);
 
+    /**
+     * 点播等待超时后的清理：释放等待认领并回收该通道未完成 PLAY 会话的 SIP/RTP/Redis 状态。
+     */
+    void playTimeout(Device device, DeviceChannel channel);
+
+    /**
+     * 通用通道点播等待超时后的清理。
+     */
+    void playTimeout(CommonGBChannel channel);
+
     void play(CommonGBChannel channel, Boolean record, ErrorCallback<StreamInfo> callback);
 
     void stopPlay(InviteSessionType inviteSessionType, CommonGBChannel channel);

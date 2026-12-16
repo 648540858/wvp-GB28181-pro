@@ -18,8 +18,12 @@ import javax.sip.*;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 @Slf4j
 @Component
@@ -38,33 +42,16 @@ public class SipLayer{
 	private final Map<String, SipProviderImpl> udpSipProviderMap = new ConcurrentHashMap<>();
 	private final List<String> monitorIps = new ArrayList<>();
 
+	/** Linux 下接口拓扑写在 sysfs 中；非 Linux 时退回现有逻辑 */
+	private static final Path SYS_CLASS_NET = Path.of("/sys/class/net");
+	/** ARPHRD_NONE：TUN/WireGuard 等无 ARP 设备 */
+	private static final int ARPHRD_NONE = 65534;
+
 	@PostConstruct
 	public void onApplicationReady(){
 		if (ObjectUtils.isEmpty(sipConfig.getIp())) {
-			try {
-				// 获得本机的所有网络接口
-				Enumeration<NetworkInterface> nifs = NetworkInterface.getNetworkInterfaces();
-				while (nifs.hasMoreElements()) {
-					NetworkInterface nif = nifs.nextElement();
-					// 获得与该网络接口绑定的 IP 地址，一般只有一个
-					Enumeration<InetAddress> addresses = nif.getInetAddresses();
-					while (addresses.hasMoreElements()) {
-						InetAddress addr = addresses.nextElement();
-						if (addr instanceof Inet4Address) {
-							if (addr.getHostAddress().equals("127.0.0.1")){
-								continue;
-							}
-							if (nif.getName().startsWith("docker")) {
-								continue;
-							}
-							log.info("[自动配置SIP监听网卡] 网卡接口地址： {}", addr.getHostAddress());// 只关心 IPv4 地址
-							monitorIps.add(addr.getHostAddress());
-						}
-					}
-				}
-			}catch (Exception e) {
-				log.error("[读取网卡信息失败]", e);
-			}
+			monitorIps.addAll(autoDetectMonitorIps());
+			log.info("[自动配置SIP监听网卡] 最终监听地址： {}", String.join(",", monitorIps));
 			if (monitorIps.isEmpty()) {
 				log.error("[自动配置SIP监听网卡信息失败]， 请手动配置SIP.IP后重新启动");
 				System.exit(1);
@@ -184,5 +171,88 @@ public class SipLayer{
 			return deviceLocalIp;
 		}
 		return getUdpSipProvider().getListeningPoint().getIPAddress();
+	}
+
+	/**
+	 * Linux 下按接口拓扑排除虚拟网卡（容器网桥/TUN/被接管的从接口），
+	 * 非 Linux 时保留现有逻辑（回环 + docker 名前缀），并统一去重。
+	 */
+	private List<String> autoDetectMonitorIps(){
+		Set<String> ips = new LinkedHashSet<>();
+		try {
+			// 获得本机的所有网络接口
+			Enumeration<NetworkInterface> nifs = NetworkInterface.getNetworkInterfaces();
+			while (nifs.hasMoreElements()) {
+				NetworkInterface nif = nifs.nextElement();
+				if (isIgnoredInterface(nif)) {
+					continue;
+				}
+				// 获得与该网络接口绑定的 IP 地址，一般只有一个
+				Enumeration<InetAddress> addresses = nif.getInetAddresses();
+				while (addresses.hasMoreElements()) {
+					InetAddress addr = addresses.nextElement();
+					if (addr instanceof Inet4Address
+							&& !addr.isLoopbackAddress()
+							&& !addr.isLinkLocalAddress()) {
+						String ip = addr.getHostAddress();
+						// 去重，避免同一地址被监听两次
+						if (ips.add(ip)) {
+							log.info("[自动配置SIP监听网卡] 网卡接口地址： {}", ip);
+						}
+					}
+				}
+			}
+		} catch (Exception e) {
+			log.error("[读取网卡信息失败]", e);
+		}
+		return new ArrayList<>(ips);
+	}
+
+	/**
+	 * 是否不需要监听该网卡：回环、TUN/WireGuard、被 bridge/bond 接管的从接口、容器网桥。
+	 * 非 Linux 时只按现有逻辑排除回环和 docker 名前缀。
+	 */
+	private static boolean isIgnoredInterface(NetworkInterface nif) throws SocketException{
+		if (nif.isLoopback()) {
+			return true;
+		}
+		if (!Files.isDirectory(SYS_CLASS_NET)) {
+			// 非 Linux 保持现有行为，允许监听多个网卡
+			return nif.getName().startsWith("docker");
+		}
+		Path ifPath = SYS_CLASS_NET.resolve(nif.getName());
+		if (readIntQuietly(ifPath.resolve("type")) == ARPHRD_NONE) {
+			return true;
+		}
+		if (Files.exists(ifPath.resolve("master"))){
+			// 被 bridge/bond 接管的从接口，IP 不属于它
+			return true;
+		}
+		if (Files.isDirectory(ifPath.resolve("bridge")) && !hasPhysicalSlave(ifPath)){
+			return true;
+		}
+		return false;
+	}
+
+	/** bridge 的 brif/ 下只要有一个从口带 /device，就是物理桥，保留 */
+	private static boolean hasPhysicalSlave(Path bridgePath){
+		Path brif = bridgePath.resolve("brif");
+		if (!Files.isDirectory(brif)) {
+			return false;
+		}
+		try (Stream<Path> slaves = Files.list(brif)) {
+			return slaves.anyMatch(slave -> Files.exists(
+					SYS_CLASS_NET.resolve(slave.getFileName()).resolve("device")));
+		} catch (Exception e) {
+			return false;
+		}
+	}
+
+	private static int readIntQuietly(Path file){
+		try {
+			return Integer.parseInt(Files.readString(file).trim());
+		} catch (Exception e) {
+			return -1;
+		}
 	}
 }

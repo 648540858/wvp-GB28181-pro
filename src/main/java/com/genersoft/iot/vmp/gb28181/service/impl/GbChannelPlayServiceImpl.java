@@ -5,8 +5,11 @@ import com.genersoft.iot.vmp.common.StreamInfo;
 import com.genersoft.iot.vmp.common.enums.ChannelDataType;
 import com.genersoft.iot.vmp.conf.UserSetting;
 import com.genersoft.iot.vmp.gb28181.bean.*;
+import com.genersoft.iot.vmp.common.InviteInfo;
 import com.genersoft.iot.vmp.gb28181.dao.CommonGBChannelMapper;
 import com.genersoft.iot.vmp.gb28181.service.IGbChannelPlayService;
+import com.genersoft.iot.vmp.gb28181.service.IInviteStreamService;
+import com.genersoft.iot.vmp.gb28181.service.IPlatformService;
 import com.genersoft.iot.vmp.gb28181.service.ISourceBroadcastService;
 import com.genersoft.iot.vmp.gb28181.service.ISourceDownloadService;
 import com.genersoft.iot.vmp.gb28181.service.ISourcePlayService;
@@ -44,6 +47,12 @@ public class GbChannelPlayServiceImpl implements IGbChannelPlayService {
     @Autowired
     private Map<String, ISourceBroadcastService> sourceBroadcastServiceMap;
 
+    @Autowired
+    private IInviteStreamService inviteStreamService;
+
+    @Autowired
+    private IPlatformService platformService;
+
 
     @Override
     public void startInvite(CommonGBChannel channel, InviteMessageInfo inviteInfo, Platform platform, ErrorCallback<StreamInfo> callback) {
@@ -80,6 +89,9 @@ public class GbChannelPlayServiceImpl implements IGbChannelPlayService {
             case DOWNLOAD:
                 stopDownload(channel, stream);
                 break;
+            case BROADCAST:
+                stopPlatformBroadcast(channel, stream);
+                break;
             default:
                 // 通道数据异常
                 log.error("[点播通用通道] 类型编号： {} 不支持此类型请求", type);
@@ -109,6 +121,20 @@ public class GbChannelPlayServiceImpl implements IGbChannelPlayService {
             callback.run(code, msg, data);
         });
     }
+
+    @Override
+    public void playTimeout(CommonGBChannel channel) {
+        if (channel == null || channel.getDataType() == null) {
+            return;
+        }
+        Integer dataType = channel.getDataType();
+        ISourcePlayService sourceChannelPlayService = sourcePlayServiceMap.get(ChannelDataType.PLAY_SERVICE + dataType);
+        if (sourceChannelPlayService == null) {
+            return;
+        }
+        sourceChannelPlayService.playTimeout(channel);
+    }
+
     @Override
     public void playback(CommonGBChannel channel, Long startTime, Long stopTime, ErrorCallback<StreamInfo> callback) {
         log.info("[通用通道] 回放， 类型： {}， 编号：{}", ChannelDataType.getDateTypeDesc(channel.getDataType()), channel.getGbDeviceId());
@@ -299,5 +325,27 @@ public class GbChannelPlayServiceImpl implements IGbChannelPlayService {
             throw new PlayException(Response.BUSY_HERE, "channel not support");
         }
         broadcastService.stopBroadcast(channel);
+    }
+
+    /**
+     * 停止平台来源的语音喊话。
+     */
+    private void stopPlatformBroadcast(CommonGBChannel channel, String stream) {
+        InviteInfo inviteInfo = inviteStreamService.getInviteInfo(InviteSessionType.BROADCAST, channel.getGbId(), stream);
+        StreamInfo streamInfo = inviteInfo == null ? null : inviteInfo.getStreamInfo();
+        if (streamInfo == null || streamInfo.getMediaServer() == null) {
+            stopBroadcast(channel);
+            return;
+        }
+        Platform platform = platformService.queryPlatformByServerGBId(inviteInfo.getDeviceId());
+        if (platform == null) {
+            log.warn("[停止喊话] 未找到来源平台, channelDbId={}, stream={}", channel.getGbId(), stream);
+            throw new PlayException(Response.SERVER_INTERNAL_ERROR, "喊话来源平台不存在");
+        }
+        log.info("[通用通道] 停止平台喊话， 平台：{}， 通道：{}， 流：{}",
+                platform.getServerGBId(), channel.getGbDeviceId(), inviteInfo.getStream());
+        platformService.stopBroadcast(platform, channel, streamInfo.getApp(),
+                inviteInfo.getStream() != null ? inviteInfo.getStream() : streamInfo.getStream(),
+                true, streamInfo.getMediaServer());
     }
 }

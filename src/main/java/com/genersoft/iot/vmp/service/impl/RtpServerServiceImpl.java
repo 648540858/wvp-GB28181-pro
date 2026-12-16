@@ -14,6 +14,7 @@ import com.genersoft.iot.vmp.media.event.hook.HookSubscribe;
 import com.genersoft.iot.vmp.media.event.hook.HookType;
 import com.genersoft.iot.vmp.media.event.media.MediaArrivalEvent;
 import com.genersoft.iot.vmp.media.event.media.MediaDepartureEvent;
+import com.genersoft.iot.vmp.media.exception.MediaServerOperationException;
 import com.genersoft.iot.vmp.media.service.IMediaServerService;
 import com.genersoft.iot.vmp.service.IReceiveRtpServerService;
 import com.genersoft.iot.vmp.service.bean.ErrorCallback;
@@ -92,6 +93,7 @@ public class RtpServerServiceImpl implements IReceiveRtpServerService {
         } else {
             ssrc = playback ? ssrcFactory.getPlayBackSsrc(mediaServer) : ssrcFactory.getPlaySsrc(mediaServer);
         }
+        requireSsrc(ssrc, mediaServer);
         if (streamId == null) {
             streamId = String.format("%08x", Long.parseLong(ssrc)).toUpperCase();
         }
@@ -138,6 +140,7 @@ public class RtpServerServiceImpl implements IReceiveRtpServerService {
         } else {
             ssrc = ssrcFactory.getPlaySsrc(mediaServer);
         }
+        requireSsrc(ssrc, mediaServer);
 
         String streamId = String.format("%08x", Long.parseLong(ssrc)).toUpperCase();
         String streamReplace = String.format("%s_%s", device.getDeviceId(), channel.getDeviceId());
@@ -168,6 +171,7 @@ public class RtpServerServiceImpl implements IReceiveRtpServerService {
 
         // 获取 mediaServer 可用的 ssrc
         String ssrc = ssrcFactory.getPlayBackSsrc(mediaServer);
+        requireSsrc(ssrc, mediaServer);
 
         String streamId = String.format("%08x", Long.parseLong(ssrc)).toUpperCase();
         String streamReplace = getPlaybackStream(device, channel, startTime, endTime);
@@ -212,6 +216,7 @@ public class RtpServerServiceImpl implements IReceiveRtpServerService {
 
         // 获取 mediaServer 可用的 ssrc
         String ssrc = ssrcFactory.getPlayBackSsrc(mediaServer);
+        requireSsrc(ssrc, mediaServer);
 
         String streamId = String.format("%08x", Long.parseLong(ssrc)).toUpperCase();
         String streamReplace = String.format("%s_%s_%s_%s", device.getDeviceId(), channel.getDeviceId(),
@@ -259,6 +264,7 @@ public class RtpServerServiceImpl implements IReceiveRtpServerService {
 
         // 获取 mediaServer 可用的 ssrc
         String ssrc = ssrcFactory.getPlaySsrc(mediaServer);
+        requireSsrc(ssrc, mediaServer);
 
         SSRCInfo ssrcInfo = new SSRCInfo(0, ssrc, MediaStreamUtil.RTP_APP, streamId);
         openRtpServer(mediaServer, ssrcInfo, Long.parseLong(ssrc), false, true, tcpMode, callback, false);
@@ -294,11 +300,15 @@ public class RtpServerServiceImpl implements IReceiveRtpServerService {
     public int openCommonRTPServer(RTPServerParam rtpServerParam, ErrorCallback<HookData> callback) {
         if (callback == null) {
             log.warn("[开启RTP收流] 失败，回调为NULL");
-            return -1;
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "开启RTP收流失败: 回调为空");
         }
         if (rtpServerParam.getMediaServer() == null) {
             log.warn("[开启RTP收流] 失败，媒体节点为NULL");
-            return -1;
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "开启RTP收流失败: 媒体服务节点为空");
         }
 
         // 设置流超时的定时任务
@@ -323,26 +333,46 @@ public class RtpServerServiceImpl implements IReceiveRtpServerService {
         });
 
         int rtpServerPort;
-        if (rtpServerParam.getMediaServer().isRtpEnable()) {
-            String zlmStreamId;
-            long checkSsrc;
-            if (rtpServerParam.getSsrc() != null) {
-                zlmStreamId = String.format("%08x", rtpServerParam.getSsrc()).toUpperCase();
-                checkSsrc = rtpServerParam.isSsrcCheck() ? rtpServerParam.getSsrc() : 0L;
-            }else {
-                zlmStreamId = rtpServerParam.getStreamId();
-                checkSsrc = 0L;
+        try {
+            if (rtpServerParam.getMediaServer().isRtpEnable()) {
+                String zlmStreamId;
+                long checkSsrc;
+                if (rtpServerParam.getSsrc() != null) {
+                    zlmStreamId = String.format("%08x", rtpServerParam.getSsrc()).toUpperCase();
+                    checkSsrc = rtpServerParam.isSsrcCheck() ? rtpServerParam.getSsrc() : 0L;
+                }else {
+                    zlmStreamId = rtpServerParam.getStreamId();
+                    checkSsrc = 0L;
+                }
+                rtpServerPort = mediaServerService.createRTPServer(rtpServerParam.getMediaServer(), rtpServerParam.getApp(), zlmStreamId, checkSsrc, rtpServerParam.getPort(), rtpServerParam.isOnlyAuto(),
+                        rtpServerParam.isDisableAudio(), rtpServerParam.isReUsePort(), rtpServerParam.getTcpMode());
+            } else {
+                rtpServerPort = rtpServerParam.getMediaServer().getRtpProxyPort();
             }
-            rtpServerPort = mediaServerService.createRTPServer(rtpServerParam.getMediaServer(), rtpServerParam.getApp(), zlmStreamId, checkSsrc, rtpServerParam.getPort(), rtpServerParam.isOnlyAuto(),
-                    rtpServerParam.isDisableAudio(), rtpServerParam.isReUsePort(), rtpServerParam.getTcpMode());
-        } else {
-            rtpServerPort = rtpServerParam.getMediaServer().getRtpProxyPort();
-        }
-        if (rtpServerPort == 0) {
-            callback.run(InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getCode(), "开启RTPServer失败", null);
-            return -1;
+            if (rtpServerPort <= 0) {
+                throw new MediaServerOperationException(
+                        InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                        "开启RTP收流失败: 媒体服务节点未返回可用端口, port=" + rtpServerPort);
+            }
+        } catch (MediaServerOperationException e) {
+            dynamicTask.stop(timeOutTaskKey);
+            subscribe.removeSubscribe(rtpHook);
+            throw e;
+        } catch (Exception e) {
+            dynamicTask.stop(timeOutTaskKey);
+            subscribe.removeSubscribe(rtpHook);
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "开启RTP收流失败: " + e.getMessage());
         }
         return rtpServerPort;
+    }
+
+    private void requireSsrc(String ssrc, MediaServer mediaServer) {
+        if (ssrc == null) {
+            String message = "SSRC不可用: 媒体服务节点 " + (mediaServer == null ? "null" : mediaServer.getId()) + " 的SSRC已用尽";
+            throw new PlayException(InviteErrorCode.ERROR_FOR_SSRC_UNAVAILABLE.getCode(), message);
+        }
     }
 
     @Override

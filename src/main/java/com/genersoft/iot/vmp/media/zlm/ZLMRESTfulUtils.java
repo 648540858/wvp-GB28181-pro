@@ -5,7 +5,9 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.TypeReference;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
+import com.genersoft.iot.vmp.media.exception.MediaServerOperationException;
 import com.genersoft.iot.vmp.media.zlm.dto.*;
+import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
 import okhttp3.logging.HttpLoggingInterceptor;
@@ -163,6 +165,74 @@ public class ZLMRESTfulUtils {
         return result;
     }
 
+    /**
+     * 发起 ZLM HTTP 请求，失败时抛出带具体原因（连接失败/超时/HTTP 状态/响应解析失败）的异常。
+     */
+    public String sendPostOrThrow(MediaServer mediaServer, String api, Map<String, Object> param) {
+        if (mediaServer == null) {
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点不存在");
+        }
+        OkHttpClient client = getClient(null);
+        String url = String.format("http://%s:%s/index/api/%s", mediaServer.getIp(), mediaServer.getHttpPort(), api);
+        FormBody.Builder builder = new FormBody.Builder();
+        builder.add("secret", mediaServer.getSecret());
+        if (param != null && !param.isEmpty()) {
+            for (String key : param.keySet()) {
+                if (param.get(key) != null) {
+                    builder.add(key, param.get(key).toString());
+                }
+            }
+        }
+        Request request = new Request.Builder()
+                .post(builder.build())
+                .url(url)
+                .build();
+        try (Response response = client.newCall(request).execute()) {
+            if (!response.isSuccessful()) {
+                String body = response.body() == null ? "" : response.body().string();
+                throw new MediaServerOperationException(
+                        InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                        String.format("媒体服务节点调用失败: ZLM响应异常, url=%s, status=%d, body=%s",
+                                url, response.code(), body));
+            }
+            ResponseBody responseBody = response.body();
+            if (responseBody == null) {
+                throw new MediaServerOperationException(
+                        InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                        "媒体服务节点调用失败: ZLM响应为空, url=" + url);
+            }
+            return responseBody.string();
+        } catch (SocketTimeoutException e) {
+            log.error("读取ZLM数据超时失败: {}, {}", url, e.getMessage());
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    String.format("媒体服务节点调用失败: 读取ZLM数据超时, %s:%s, url=%s, %s",
+                            mediaServer.getIp(), mediaServer.getHttpPort(), url, e.getMessage()));
+        } catch (ConnectException e) {
+            log.error("连接ZLM失败: {}, {}", url, e.getMessage());
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    String.format("媒体服务节点调用失败: 连接ZLM失败, %s:%s, %s",
+                            mediaServer.getIp(), mediaServer.getHttpPort(), e.getMessage()));
+        } catch (IOException e) {
+            log.error("访问ZLM失败: {}, {}", url, e.getMessage());
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    String.format("媒体服务节点调用失败: 访问ZLM失败, %s:%s, url=%s, %s",
+                            mediaServer.getIp(), mediaServer.getHttpPort(), url, e.getMessage()));
+        } catch (MediaServerOperationException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("访问ZLM失败: {}, {}", url, e.getMessage());
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    String.format("媒体服务节点调用失败: 访问ZLM失败, %s:%s, %s",
+                            mediaServer.getIp(), mediaServer.getHttpPort(), e.getMessage()));
+        }
+    }
+
     public byte[] sendGetForImg(MediaServer mediaServer, String api, Map<String, Object> params, String targetPath, String fileName) {
         String url = String.format("http://%s:%s/index/api/%s", mediaServer.getIp(), mediaServer.getHttpPort(), api);
         HttpUrl parseUrl = HttpUrl.parse(url);
@@ -315,17 +385,14 @@ public class ZLMRESTfulUtils {
     public ZLMResult<?> getRtpInfo(MediaServer mediaServer, String stream_id){
         Map<String, Object> param = new HashMap<>();
         param.put("stream_id",stream_id);
-        String response = sendPost(mediaServer, "getRtpInfo",param, null);
-        if (response == null) {
-            return ZLMResult.getFailForMediaServer();
-        }else {
-            ZLMResult<?> zlmResult = JSON.parseObject(response, ZLMResult.class);
-            if (zlmResult == null) {
-                return ZLMResult.getFailForMediaServer();
-            }else {
-                return zlmResult;
-            }
+        String response = sendPostOrThrow(mediaServer, "getRtpInfo", param);
+        ZLMResult<?> zlmResult = JSON.parseObject(response, ZLMResult.class);
+        if (zlmResult == null) {
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: 解析ZLM getRtpInfo响应失败");
         }
+        return zlmResult;
     }
 
     public ZLMResult<StreamProxyResult> addFFmpegSource(MediaServer mediaServer, String src_url, String dst_url, Integer timeout_sec,
@@ -414,17 +481,14 @@ public class ZLMRESTfulUtils {
     }
 
     public ZLMResult<?> openRtpServer(MediaServer mediaServer, Map<String, Object> param){
-        String response = sendPost(mediaServer, "openRtpServer",param, null);
-        if (response == null) {
-            return ZLMResult.getFailForMediaServer();
-        }else {
-            ZLMResult<?> zlmResult = JSON.parseObject(response, ZLMResult.class);
-            if (zlmResult == null) {
-                return ZLMResult.getFailForMediaServer();
-            }else {
-                return zlmResult;
-            }
+        String response = sendPostOrThrow(mediaServer, "openRtpServer", param);
+        ZLMResult<?> zlmResult = JSON.parseObject(response, ZLMResult.class);
+        if (zlmResult == null) {
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: 解析ZLM openRtpServer响应失败");
         }
+        return zlmResult;
     }
 
     public ZLMResult<?> closeRtpServer(MediaServer mediaServer, Map<String, Object> param) {

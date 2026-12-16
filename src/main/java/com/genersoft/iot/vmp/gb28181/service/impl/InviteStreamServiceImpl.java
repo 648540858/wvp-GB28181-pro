@@ -124,6 +124,10 @@ public class InviteStreamServiceImpl implements IInviteStreamService {
             }
             if (inviteInfo.getStatus() != null) {
                 inviteInfoInRedis.setStatus(inviteInfo.getStatus());
+                if (InviteSessionStatus.ok == inviteInfo.getStatus()) {
+                    // 已成功建立的会话由流离开/停止流程回收，不能继续沿用 ready 阶段的超时时间，避免重启后被定时任务误删
+                    inviteInfoInRedis.setExpirationTime(null);
+                }
             }
 
             inviteInfoForUpdate = inviteInfoInRedis;
@@ -171,6 +175,22 @@ public class InviteStreamServiceImpl implements IInviteStreamService {
     @Override
     public InviteInfo getInviteInfo(InviteSessionType type, Integer channelId, String stream) {
         String key = VideoManagerConstants.INVITE_PREFIX;
+        if (type != null && channelId != null && stream != null) {
+            String objectKey = type + ":" + channelId + ":" + stream;
+            try {
+                Object value = redisTemplate.opsForHash().get(key, objectKey);
+                if (value instanceof InviteInfo) {
+                    return (InviteInfo) value;
+                }
+                if (value != null) {
+                    log.warn("[Redis-InviteInfo] 发现脏数据并清理: key={}, value={}", objectKey, value);
+                    redisTemplate.opsForHash().delete(key, objectKey);
+                }
+            } catch (Exception e) {
+                log.error("[Redis-InviteInfo] 查询异常: ", e);
+            }
+            return null;
+        }
         String keyPattern = (type != null ? type : "*") +
                 ":" + (channelId != null ? channelId : "*") +
                 ":" + (stream != null ? stream : "*");
@@ -214,6 +234,19 @@ public class InviteStreamServiceImpl implements IInviteStreamService {
     @Override
     public InviteInfo getInviteInfoByStream(InviteSessionType type, String stream) {
         return getInviteInfo(type, null, stream);
+    }
+
+    @Override
+    public InviteInfo getInviteInfoByStreamPreferPlay(String stream) {
+        InviteInfo inviteInfo = getInviteInfo(InviteSessionType.PLAY, null, stream);
+        if (inviteInfo != null) {
+            return inviteInfo;
+        }
+        inviteInfo = getInviteInfo(InviteSessionType.PLAYBACK, null, stream);
+        if (inviteInfo != null) {
+            return inviteInfo;
+        }
+        return getInviteInfoByStream(null, stream);
     }
 
     @Override
@@ -297,25 +330,36 @@ public class InviteStreamServiceImpl implements IInviteStreamService {
 
     @Override
     public int getStreamInfoCount(String mediaServerId) {
-        int count = 0;
+        return getInviteInfoList(mediaServerId).size();
+    }
+
+    @Override
+    public List<InviteInfo> getInviteInfoList(String mediaServerId) {
+        List<InviteInfo> result = new ArrayList<>();
         String key = VideoManagerConstants.INVITE_PREFIX;
         List<Object> values = redisTemplate.opsForHash().values(key);
         if (values.isEmpty()) {
-            return count;
+            return result;
         }
         for (Object value : values) {
-            InviteInfo inviteInfo = (InviteInfo)value;
-            if (inviteInfo != null
-                    && inviteInfo.getStreamInfo() != null
-                    && inviteInfo.getStreamInfo().getMediaServer() != null
-                    && inviteInfo.getStreamInfo().getMediaServer().getId().equals(mediaServerId)) {
-                if (inviteInfo.getType().equals(InviteSessionType.DOWNLOAD) && inviteInfo.getStreamInfo().getProgress() == 1) {
-                    continue;
-                }
-                count++;
+            if (!(value instanceof InviteInfo)) {
+                continue;
             }
+            InviteInfo inviteInfo = (InviteInfo) value;
+            if (inviteInfo.getChannelId() == null
+                    || inviteInfo.getStreamInfo() == null
+                    || inviteInfo.getStreamInfo().getMediaServer() == null
+                    || inviteInfo.getStreamInfo().getMediaServer().getId() == null
+                    || !inviteInfo.getStreamInfo().getMediaServer().getId().equals(mediaServerId)) {
+                continue;
+            }
+            if (InviteSessionType.DOWNLOAD.equals(inviteInfo.getType())
+                    && inviteInfo.getStreamInfo().getProgress() == 1) {
+                continue;
+            }
+            result.add(inviteInfo);
         }
-        return count;
+        return result;
     }
 
     @Override

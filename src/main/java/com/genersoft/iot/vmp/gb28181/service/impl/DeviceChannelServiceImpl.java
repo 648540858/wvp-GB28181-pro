@@ -517,6 +517,102 @@ public class DeviceChannelServiceImpl implements IDeviceChannelService {
     }
 
     @Override
+    public PageInfo<StreamChannelRow> queryStreamChannels(String mediaServerId, String query, int page, int count) {
+        if (query != null) {
+            query = query.replaceAll("/", "//")
+                    .replaceAll("%", "/%")
+                    .replaceAll("_", "/_");
+        }
+        List<InviteInfo> inviteInfoList = inviteStreamService.getInviteInfoList(mediaServerId);
+        if (inviteInfoList.isEmpty()) {
+            return buildStreamChannelPage(Collections.emptyList(), page, count);
+        }
+        Set<Integer> channelDbIds = new LinkedHashSet<>();
+        for (InviteInfo inviteInfo : inviteInfoList) {
+            if (inviteInfo.getChannelId() != null) {
+                channelDbIds.add(inviteInfo.getChannelId());
+            }
+        }
+        Map<Integer, DeviceChannel> channelMap = new HashMap<>();
+        if (!channelDbIds.isEmpty()) {
+            List<DeviceChannel> channelList = channelMapper.queryChannelsByIds(new ArrayList<>(channelDbIds), query);
+            for (DeviceChannel channel : channelList) {
+                channelMap.put(channel.getId(), channel);
+            }
+        }
+        List<StreamChannelRow> rows = new ArrayList<>();
+        for (InviteInfo inviteInfo : inviteInfoList) {
+            DeviceChannel channel = channelMap.get(inviteInfo.getChannelId());
+            StreamChannelRow row;
+            if (channel != null) {
+                row = new StreamChannelRow();
+                row.setId(channel.getId());
+                row.setParentDeviceId(channel.getParentDeviceId());
+                row.setParentName(channel.getParentName());
+                row.setDeviceId(channel.getDeviceId());
+                row.setName(channel.getName());
+                row.setHasAudio(channel.isHasAudio());
+                if (channel.getPtzType() != null) {
+                    row.setPtzType(channel.getPtzType());
+                }
+            } else if (query == null) {
+                row = new StreamChannelRow();
+                row.setId(inviteInfo.getChannelId());
+                row.setChannelDeleted(true);
+            } else {
+                continue;
+            }
+            row.setInviteType(inviteInfo.getType() == null ? null : inviteInfo.getType().name());
+            row.setInviteStream(inviteInfo.getStream() != null
+                    ? inviteInfo.getStream()
+                    : (inviteInfo.getStreamInfo() == null ? null : inviteInfo.getStreamInfo().getStream()));
+            if (InviteSessionType.DOWNLOAD.equals(inviteInfo.getType()) && inviteInfo.getStreamInfo() != null) {
+                row.setProgress(inviteInfo.getStreamInfo().getProgress());
+            }
+            rows.add(row);
+        }
+        rows.sort(Comparator
+                .comparing(StreamChannelRow::isChannelDeleted)
+                .thenComparing(row -> row.getParentDeviceId() == null ? "" : row.getParentDeviceId())
+                .thenComparing(row -> row.getDeviceId() == null ? "" : row.getDeviceId())
+                .thenComparing(row -> row.getInviteType() == null ? "" : row.getInviteType())
+                .thenComparing(row -> row.getInviteStream() == null ? "" : row.getInviteStream()));
+        return buildStreamChannelPage(rows, page, count);
+    }
+
+    private PageInfo<StreamChannelRow> buildStreamChannelPage(List<StreamChannelRow> rows, int page, int count) {
+        if (page <= 0) {
+            page = 1;
+        }
+        if (count <= 0) {
+            count = 10;
+        }
+        PageInfo<StreamChannelRow> pageInfo = new PageInfo<>();
+        int total = rows.size();
+        int pages = total == 0 ? 0 : (total + count - 1) / count;
+        int fromIndex = (page - 1) * count;
+        List<StreamChannelRow> list;
+        if (total == 0 || fromIndex >= total) {
+            list = new ArrayList<>();
+        } else {
+            list = new ArrayList<>(rows.subList(fromIndex, Math.min(total, fromIndex + count)));
+        }
+        pageInfo.setPageNum(page);
+        pageInfo.setPageSize(count);
+        pageInfo.setSize(list.size());
+        pageInfo.setTotal(total);
+        pageInfo.setPages(pages);
+        pageInfo.setStartRow(total == 0 ? 0 : fromIndex + 1);
+        pageInfo.setEndRow(total == 0 ? 0 : fromIndex + list.size());
+        pageInfo.setIsFirstPage(page <= 1);
+        pageInfo.setIsLastPage(pages == 0 || page >= pages);
+        pageInfo.setHasPreviousPage(page > 1 && total > 0);
+        pageInfo.setHasNextPage(page < pages);
+        pageInfo.setList(list);
+        return pageInfo;
+    }
+
+    @Override
     public List<Device> queryDeviceWithAsMessageChannel(String serverId) {
         return deviceMapper.queryDeviceWithAsMessageChannel(serverId);
     }

@@ -68,6 +68,8 @@ public interface IDeviceChannelService {
 
     PageInfo<DeviceChannel> queryChannels(String query, Boolean queryParent, Boolean channelType, Boolean online, Boolean hasStream, int page, int count);
 
+    PageInfo<StreamChannelRow> queryStreamChannels(String mediaServerId, String query, int page, int count);
+
     List<Device> queryDeviceWithAsMessageChannel(String serverId);
 
     DeviceChannel getRawChannel(int id);

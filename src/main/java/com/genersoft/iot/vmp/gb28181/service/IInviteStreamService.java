@@ -51,6 +51,8 @@ public interface IInviteStreamService {
      */
     InviteInfo getInviteInfoByStream(InviteSessionType type, String stream);
 
+    InviteInfo getInviteInfoByStreamPreferPlay(String stream);
+
 
     /**
      * 添加一个invite回调
@@ -77,6 +79,11 @@ public interface IInviteStreamService {
      * 统计同一个zlm下的国标收流个数
      */
     int getStreamInfoCount(String mediaServerId);
+
+    /**
+     * 获取指定媒体节点上正在收流的会话列表
+     */
+    List<InviteInfo> getInviteInfoList(String mediaServerId);
 
 
     /**

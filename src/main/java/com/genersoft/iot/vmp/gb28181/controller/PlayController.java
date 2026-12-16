@@ -12,7 +12,6 @@ import com.genersoft.iot.vmp.gb28181.bean.DeviceChannel;
 import com.genersoft.iot.vmp.gb28181.bean.SsrcTransaction;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceChannelService;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceService;
-import com.genersoft.iot.vmp.gb28181.service.IInviteStreamService;
 import com.genersoft.iot.vmp.gb28181.service.IPlayService;
 import com.genersoft.iot.vmp.gb28181.session.SipInviteSessionManager;
 import com.genersoft.iot.vmp.gb28181.transmit.callback.DeferredResultHolder;
@@ -57,9 +56,6 @@ public class PlayController {
 	private SipInviteSessionManager sessionManager;
 
 	@Autowired
-	private IInviteStreamService inviteStreamService;
-
-	@Autowired
 	private DeferredResultHolder resultHolder;
 
 	@Autowired
@@ -97,14 +93,12 @@ public class PlayController {
 
 		result.onTimeout(()->{
 			log.info("[点播等待超时] deviceId：{}, channelId：{}, ", deviceId, channelId);
-			// 释放rtpserver
 			WVPResult<StreamContent> wvpResult = new WVPResult<>();
 			wvpResult.setCode(ErrorCode.ERROR100.getCode());
 			wvpResult.setMsg("点播超时");
 			result.setResult(wvpResult);
 
-			inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
-			deviceChannelService.stopPlay(channel.getId());
+			playService.playTimeout(device, channel);
 		});
 
 		ErrorCallback<StreamInfo> callback  = (code, msg, streamInfo) -> {

@@ -5,6 +5,7 @@ import com.genersoft.iot.vmp.common.StreamInfo;
 import com.genersoft.iot.vmp.common.enums.ChannelDataType;
 import com.genersoft.iot.vmp.gb28181.bean.CommonGBChannel;
 import com.genersoft.iot.vmp.gb28181.bean.CommonRecordInfo;
+import com.genersoft.iot.vmp.conf.exception.ControllerException;
 import com.genersoft.iot.vmp.gb28181.bean.PlayException;
 import com.genersoft.iot.vmp.gb28181.bean.RecordItem;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceChannelService;
@@ -35,6 +36,8 @@ public class SourcePlaybackServiceForGbImpl implements ISourcePlaybackService {
         try {
             playService.playBack(channel, startTime, stopTime, callback);
         } catch (PlayException e) {
+            callback.run(e.getCode(), e.getMsg(), null);
+        } catch (ControllerException e) {
             callback.run(e.getCode(), e.getMsg(), null);
         } catch (Exception e) {
             callback.run(Response.BUSY_HERE, "busy here", null);

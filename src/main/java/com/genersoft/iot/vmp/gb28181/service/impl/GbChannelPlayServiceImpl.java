@@ -121,6 +121,20 @@ public class GbChannelPlayServiceImpl implements IGbChannelPlayService {
             callback.run(code, msg, data);
         });
     }
+
+    @Override
+    public void playTimeout(CommonGBChannel channel) {
+        if (channel == null || channel.getDataType() == null) {
+            return;
+        }
+        Integer dataType = channel.getDataType();
+        ISourcePlayService sourceChannelPlayService = sourcePlayServiceMap.get(ChannelDataType.PLAY_SERVICE + dataType);
+        if (sourceChannelPlayService == null) {
+            return;
+        }
+        sourceChannelPlayService.playTimeout(channel);
+    }
+
     @Override
     public void playback(CommonGBChannel channel, Long startTime, Long stopTime, ErrorCallback<StreamInfo> callback) {
         log.info("[通用通道] 回放， 类型： {}， 编号：{}", ChannelDataType.getDateTypeDesc(channel.getDataType()), channel.getGbDeviceId());

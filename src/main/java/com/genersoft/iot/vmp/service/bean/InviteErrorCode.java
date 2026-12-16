@@ -21,6 +21,8 @@ public enum InviteErrorCode {
     ERROR_FOR_TCP_ACTIVE_CONNECTION_REFUSED_ERROR(-14, "TCP主动连接失败"),
     /** 兜底清理时使用：点播/回放/下载等待回调长时间未结束 */
     ERROR_FOR_INVITE_TIMEOUT(-15, "点播等待超时"),
+    /** 媒体服务节点调用失败，具体原因放在消息中 */
+    ERROR_FOR_MEDIA_SERVER_CALL_FAILED(-16, "媒体服务节点调用失败"),
     ERROR_FOR_FINISH(-20, "已结束"),
     ;
 

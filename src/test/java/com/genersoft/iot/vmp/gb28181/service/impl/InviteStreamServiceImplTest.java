@@ -24,6 +24,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -188,13 +189,10 @@ class InviteStreamServiceImplTest {
         inviteInfoInDb.setStream("stream-1");
 
         RedisTemplate.HashOperations hashOperations = mock(RedisTemplate.HashOperations.class);
-        Cursor<Map.Entry<Object, Object>> inviteInfoCursor = mock(Cursor.class);
         Cursor<Map.Entry<Object, Object>> emptyCursor = mock(Cursor.class);
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.scan(anyString(), any(ScanOptions.class)))
-                .thenReturn(inviteInfoCursor, emptyCursor);
-        when(inviteInfoCursor.hasNext()).thenReturn(true);
-        when(inviteInfoCursor.next()).thenReturn(Map.entry("PLAY:1:stream-1", inviteInfoInDb));
+        when(hashOperations.get(anyString(), eq("PLAY:1:stream-1"))).thenReturn(inviteInfoInDb);
+        when(hashOperations.scan(anyString(), any(ScanOptions.class))).thenReturn(emptyCursor);
         when(emptyCursor.hasNext()).thenReturn(false);
 
         ErrorCallback<StreamInfo> callback = mock(ErrorCallback.class);
@@ -202,6 +200,7 @@ class InviteStreamServiceImplTest {
 
         InviteInfo updated = inviteStreamService.updateInviteInfoForSSRC(inviteInfoInDb, "new-ssrc");
         assertNotNull(updated, "SSRC 更新流程应该成功");
+        verify(hashOperations).get(anyString(), eq("PLAY:1:stream-1"));
         verify(hashOperations).put(anyString(), anyString(), any(InviteInfo.class));
 
         StreamInfo streamInfo = new StreamInfo();
@@ -247,13 +246,10 @@ class InviteStreamServiceImplTest {
         values.add(inviteInfo);
         when(hashOperations.values(anyString())).thenReturn(values);
 
-        // 第 1 次 scan：按 type:channelId:stream 读取条目；第 2 次 scan：removeInviteInfo 内部读取待删除的 key
-        Cursor<Map.Entry<Object, Object>> inviteInfoCursor = mock(Cursor.class);
+        when(hashOperations.get(anyString(), eq("DOWNLOAD:" + CHANNEL_ID + ":stream"))).thenReturn(inviteInfo);
+        // removeInviteInfo 内部通过 scan 读取待删除的 key
         Cursor<Map.Entry<Object, Object>> keyCursor = mock(Cursor.class);
-        when(hashOperations.scan(anyString(), any(ScanOptions.class)))
-                .thenReturn(inviteInfoCursor, keyCursor);
-        when(inviteInfoCursor.hasNext()).thenReturn(true, false);
-        when(inviteInfoCursor.next()).thenReturn(Map.entry("DOWNLOAD:" + CHANNEL_ID + ":stream", inviteInfo));
+        when(hashOperations.scan(anyString(), any(ScanOptions.class))).thenReturn(keyCursor);
         when(keyCursor.hasNext()).thenReturn(true, false);
         when(keyCursor.next()).thenReturn(Map.entry("DOWNLOAD:" + CHANNEL_ID + ":stream", inviteInfo));
 
@@ -276,11 +272,8 @@ class InviteStreamServiceImplTest {
         // 同一 stream 上已经发起了新一轮下载（createTime 不同），不能按旧快照删除
         InviteInfo newInviteInfo = downloadInviteInfo(System.currentTimeMillis() - 1);
         newInviteInfo.setCreateTime(System.currentTimeMillis());
-        Cursor<Map.Entry<Object, Object>> inviteInfoCursor = mock(Cursor.class);
-        when(hashOperations.scan(anyString(), any(ScanOptions.class))).thenReturn(inviteInfoCursor);
-        when(inviteInfoCursor.hasNext()).thenReturn(true, false);
-        when(inviteInfoCursor.next())
-                .thenReturn(Map.entry("DOWNLOAD:" + CHANNEL_ID + ":stream", newInviteInfo));
+        when(hashOperations.get(anyString(), eq("DOWNLOAD:" + CHANNEL_ID + ":stream")))
+                .thenReturn(newInviteInfo);
 
         inviteStreamService.execute();
 
@@ -292,11 +285,7 @@ class InviteStreamServiceImplTest {
         RedisTemplate.HashOperations hashOperations = mock(RedisTemplate.HashOperations.class);
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
         InviteInfo inviteInfo = downloadInviteInfo(null);
-        Cursor<Map.Entry<Object, Object>> inviteInfoCursor = mock(Cursor.class);
-        when(hashOperations.scan(anyString(), any(ScanOptions.class))).thenReturn(inviteInfoCursor);
-        when(inviteInfoCursor.hasNext()).thenReturn(true, false);
-        when(inviteInfoCursor.next())
-                .thenReturn(Map.entry("DOWNLOAD:" + CHANNEL_ID + ":stream", inviteInfo));
+        when(hashOperations.get(anyString(), eq("DOWNLOAD:" + CHANNEL_ID + ":stream"))).thenReturn(inviteInfo);
 
         long before = System.currentTimeMillis();
         inviteStreamService.setInviteInfoCleanTime(inviteInfo, 15 * 60 * 1000L);
@@ -304,6 +293,53 @@ class InviteStreamServiceImplTest {
         assertNotNull(inviteInfo.getCleanTime(), "保留窗口应该写入缓存对象");
         assertTrue(inviteInfo.getCleanTime() >= before + 15 * 60 * 1000L);
         verify(hashOperations).put(anyString(), eq("DOWNLOAD:" + CHANNEL_ID + ":stream"), eq(inviteInfo));
+    }
+
+    @Test
+    void updateInviteInfo_shouldClearExpirationTimeWhenSessionOk() {
+        RedisTemplate.HashOperations hashOperations = mock(RedisTemplate.HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        InviteInfo existing = new InviteInfo();
+        existing.setDeviceId("device-1");
+        existing.setChannelId(CHANNEL_ID);
+        existing.setStream("stream");
+        existing.setType(InviteSessionType.PLAY);
+        existing.setStatus(InviteSessionStatus.ready);
+        existing.setExpirationTime(20_000L);
+        when(hashOperations.get(anyString(), eq("PLAY:1:stream"))).thenReturn(existing);
+
+        InviteInfo updated = new InviteInfo();
+        updated.setDeviceId("device-1");
+        updated.setChannelId(CHANNEL_ID);
+        updated.setStream("stream");
+        updated.setType(InviteSessionType.PLAY);
+        updated.setStatus(InviteSessionStatus.ok);
+        StreamInfo streamInfo = new StreamInfo();
+        streamInfo.setStream("stream");
+        updated.setStreamInfo(streamInfo);
+
+        inviteStreamService.updateInviteInfo(updated);
+
+        assertNull(existing.getExpirationTime(), "成功建立的会话不能保留 ready 阶段过期时间");
+        assertSame(streamInfo, existing.getStreamInfo());
+        verify(hashOperations).put(anyString(), eq("PLAY:1:stream"), eq(existing));
+    }
+
+    @Test
+    void execute_shouldKeepOkInviteInfoEvenIfExpirationTimeExpired() {
+        RedisTemplate.HashOperations hashOperations = mock(RedisTemplate.HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(hashOperations.size(anyString())).thenReturn(1L);
+        InviteInfo inviteInfo = downloadInviteInfo(null);
+        inviteInfo.setExpirationTime(1L);
+        inviteInfo.setCreateTime(System.currentTimeMillis() - 60_000);
+        List<Object> values = new ArrayList<>();
+        values.add(inviteInfo);
+        when(hashOperations.values(anyString())).thenReturn(values);
+
+        inviteStreamService.execute();
+
+        verify(hashOperations, never()).delete(anyString(), any());
     }
 
     @Test

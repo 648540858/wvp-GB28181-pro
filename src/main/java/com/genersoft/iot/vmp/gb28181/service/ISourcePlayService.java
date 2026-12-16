@@ -14,6 +14,12 @@ public interface ISourcePlayService {
 
     void stopPlay(CommonGBChannel channel);
 
+    /**
+     * 点播等待超时后的清理，默认无额外资源需要回收。
+     */
+    default void playTimeout(CommonGBChannel channel) {
+    }
+
     void getSnap(CommonGBChannel channel, ErrorCallback<byte[]> callback);
 
 }

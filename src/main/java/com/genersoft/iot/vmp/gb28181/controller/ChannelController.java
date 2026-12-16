@@ -312,6 +312,12 @@ public class ChannelController {
 
         DeferredResult<WVPResult<StreamContent>> result = new DeferredResult<>(userSetting.getPlayTimeout().longValue());
 
+        result.onTimeout(() -> {
+            log.info("[通道点播等待超时] channelId：{}", channelId);
+            result.setResult(WVPResult.fail(ErrorCode.ERROR100.getCode(), "点播超时"));
+            channelPlayService.playTimeout(channel);
+        });
+
         ErrorCallback<StreamInfo> callback = (code, msg, streamInfo) -> {
             if (code == InviteErrorCode.SUCCESS.getCode()) {
                 WVPResult<StreamContent> wvpResult = WVPResult.success();

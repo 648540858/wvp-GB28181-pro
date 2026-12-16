@@ -32,7 +32,7 @@ public class SourcePlayServiceForGbImpl implements ISourcePlayService {
             callback.run(e.getCode(), e.getMsg(), null);
         } catch (ControllerException e) {
             log.error("[点播失败] {}({}), {}", channel.getGbName(), channel.getGbDeviceId(), e.getMsg());
-            callback.run(Response.BUSY_HERE, "busy here", null);
+            callback.run(e.getCode(), e.getMsg(), null);
         } catch (Exception e) {
             log.error("[点播失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
             callback.run(Response.BUSY_HERE, "busy here", null);
@@ -47,6 +47,11 @@ public class SourcePlayServiceForGbImpl implements ISourcePlayService {
         }  catch (Exception e) {
             log.error("[停止点播失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
         }
+    }
+
+    @Override
+    public void playTimeout(CommonGBChannel channel) {
+        deviceChannelPlayService.playTimeout(channel);
     }
 
     @Override

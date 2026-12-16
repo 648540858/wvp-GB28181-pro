@@ -5,16 +5,23 @@ import com.genersoft.iot.vmp.common.InviteSessionStatus;
 import com.genersoft.iot.vmp.common.InviteSessionType;
 import com.genersoft.iot.vmp.common.StreamInfo;
 import com.genersoft.iot.vmp.common.enums.MediaStreamUtil;
+import com.genersoft.iot.vmp.conf.UserSetting;
 import com.genersoft.iot.vmp.gb28181.bean.Device;
 import com.genersoft.iot.vmp.gb28181.bean.DeviceChannel;
+import com.genersoft.iot.vmp.gb28181.bean.PlayException;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceChannelService;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceService;
 import com.genersoft.iot.vmp.gb28181.service.IDialogTerminationService;
 import com.genersoft.iot.vmp.gb28181.service.IInviteStreamService;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
 import com.genersoft.iot.vmp.media.event.media.MediaDepartureEvent;
+import com.genersoft.iot.vmp.media.exception.MediaServerOperationException;
+import com.genersoft.iot.vmp.media.service.IMediaServerService;
 import com.genersoft.iot.vmp.service.IReceiveRtpServerService;
 import com.genersoft.iot.vmp.service.ISendRtpServerService;
+import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
+import com.genersoft.iot.vmp.storager.IRedisCatchStorage;
+import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -24,9 +31,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Collections;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,6 +77,15 @@ class PlayServiceImplTest {
 
     @Mock
     private IReceiveRtpServerService receiveRtpServerService;
+
+    @Mock
+    private IRedisCatchStorage redisCatchStorage;
+
+    @Mock
+    private IMediaServerService mediaServerService;
+
+    @Mock
+    private UserSetting userSetting;
 
     @InjectMocks
     private PlayServiceImpl playService;
@@ -151,6 +172,251 @@ class PlayServiceImplTest {
         verify(inviteStreamService, never()).removeInviteInfo(any(InviteInfo.class));
         verify(inviteStreamService, never()).setInviteInfoCleanTime(any(InviteInfo.class), anyLong());
         verify(dialogTerminationService, never()).stopDeviceByStream(any(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void replayWhenStreamMissingShouldTerminateOldDeviceDialog() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        device.setStreamMode("UDP");
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+        MediaServer mediaServer = new MediaServer();
+        mediaServer.setStatus(true);
+        InviteInfo staleInviteInfo = playingInviteInfo(mediaServer);
+
+        when(redisCatchStorage.getDevice(DEVICE_ID)).thenReturn(device);
+        when(deviceChannelService.getOneForSource(DEVICE_ID, CHANNEL_GB_ID)).thenReturn(channel);
+        when(inviteStreamService.getInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, CHANNEL_ID))
+                .thenReturn(staleInviteInfo);
+        when(mediaServerService.isStreamReady(mediaServer, MediaStreamUtil.RTP_APP, STREAM)).thenReturn(false);
+        when(inviteStreamService.onceAndFirst(eq(InviteSessionType.PLAY), eq(CHANNEL_ID), isNull(), any()))
+                .thenReturn(false);
+
+        playService.play(mediaServer, DEVICE_ID, CHANNEL_GB_ID, null, (code, msg, data) -> { });
+
+        // 流已不存在，重新点播前必须先终止设备侧的旧会话
+        verify(dialogTerminationService).stopDevice(device, channel, InviteSessionType.PLAY, null);
+        verify(receiveRtpServerService).closeRTPServer(mediaServer, MediaStreamUtil.RTP_APP, STREAM);
+        verify(deviceChannelService).stopPlay(CHANNEL_ID);
+        verify(inviteStreamService).removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, CHANNEL_ID);
+    }
+
+    @Test
+    void replayWhenOnlyStaleReadyInviteInfoShouldTerminateOldDialogAfterClaim() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        device.setStreamMode("UDP");
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+        MediaServer mediaServer = new MediaServer();
+        mediaServer.setStatus(true);
+        InviteInfo staleInviteInfo = InviteInfo.getInviteInfo(DEVICE_ID, CHANNEL_ID, STREAM, null,
+                "mediaServer", null, null, "UDP", InviteSessionType.PLAY, InviteSessionStatus.ready);
+
+        when(redisCatchStorage.getDevice(DEVICE_ID)).thenReturn(device);
+        when(deviceChannelService.getOneForSource(DEVICE_ID, CHANNEL_GB_ID)).thenReturn(channel);
+        when(inviteStreamService.getInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, CHANNEL_ID))
+                .thenReturn(null, staleInviteInfo);
+        when(inviteStreamService.onceAndFirst(eq(InviteSessionType.PLAY), eq(CHANNEL_ID), isNull(), any()))
+                .thenReturn(true);
+        when(mediaServerService.getOne("mediaServer")).thenReturn(mediaServer);
+
+        playService.play(mediaServer, DEVICE_ID, CHANNEL_GB_ID, null, (code, msg, data) -> { });
+
+        verify(dialogTerminationService).stopDevice(device, channel, InviteSessionType.PLAY, null);
+        verify(receiveRtpServerService).closeRTPServer(mediaServer, MediaStreamUtil.RTP_APP, STREAM);
+        verify(inviteStreamService, atLeastOnce()).removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, CHANNEL_ID);
+        verify(deviceChannelService).stopPlay(CHANNEL_ID);
+    }
+
+    @Test
+    void residualZlmStreamWithoutInviteInfoShouldBeClosedBeforeNewInvite() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        device.setStreamMode("UDP");
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+        MediaServer mediaServer = new MediaServer();
+        mediaServer.setStatus(true);
+        String streamId = DEVICE_ID + "_" + CHANNEL_GB_ID;
+
+        when(redisCatchStorage.getDevice(DEVICE_ID)).thenReturn(device);
+        when(deviceChannelService.getOneForSource(DEVICE_ID, CHANNEL_GB_ID)).thenReturn(channel);
+        when(inviteStreamService.getInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, CHANNEL_ID))
+                .thenReturn(null);
+        when(inviteStreamService.onceAndFirst(eq(InviteSessionType.PLAY), eq(CHANNEL_ID), isNull(), any()))
+                .thenReturn(true);
+        when(mediaServerService.isStreamReady(mediaServer, MediaStreamUtil.RTP_APP, streamId)).thenReturn(true);
+
+        playService.play(mediaServer, DEVICE_ID, CHANNEL_GB_ID, null, (code, msg, data) -> { });
+
+        // 即使 Redis 中没有旧 InviteInfo，也要先关闭 ZLM 上的同名残留流
+        verify(dialogTerminationService).stopDevice(device, channel, InviteSessionType.PLAY, null);
+        verify(receiveRtpServerService).closeRTPServer(mediaServer, MediaStreamUtil.RTP_APP, streamId);
+        verify(deviceChannelService).stopPlay(CHANNEL_ID);
+        verify(inviteStreamService, atLeastOnce()).removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, CHANNEL_ID);
+    }
+
+    @Test
+    void mediaServerHttpFailureShouldReportRealReasonInsteadOfResourceExhaustion() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        device.setStreamMode("UDP");
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+        MediaServer mediaServer = new MediaServer();
+        mediaServer.setStatus(true);
+        String reason = "媒体服务节点调用失败: 连接ZLM失败, 192.168.1.3:7082, Connection refused";
+
+        when(redisCatchStorage.getDevice(DEVICE_ID)).thenReturn(device);
+        when(deviceChannelService.getOneForSource(DEVICE_ID, CHANNEL_GB_ID)).thenReturn(channel);
+        when(inviteStreamService.getInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, CHANNEL_ID))
+                .thenReturn(null);
+        when(inviteStreamService.onceAndFirst(eq(InviteSessionType.PLAY), eq(CHANNEL_ID), isNull(), any()))
+                .thenReturn(true);
+        when(receiveRtpServerService.openGbRTPServerForPlay(eq(mediaServer), eq(device), eq(channel),
+                isNull(), anyBoolean(), any()))
+                .thenThrow(new MediaServerOperationException(
+                        InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(), reason));
+
+        playService.play(mediaServer, DEVICE_ID, CHANNEL_GB_ID, null, (code, msg, data) -> { });
+
+        verify(inviteStreamService).call(InviteSessionType.PLAY, CHANNEL_ID, null,
+                InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(), reason, null);
+        verify(inviteStreamService).removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, CHANNEL_ID);
+        verify(inviteStreamService, never()).call(InviteSessionType.PLAY, CHANNEL_ID, null,
+                InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getCode(),
+                InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getMsg(), null);
+    }
+
+    @Test
+    void playShouldRejectOfflineMediaServerWithUnifiedMessage() {
+        MediaServer mediaServer = new MediaServer();
+        mediaServer.setId("zlm-1");
+        mediaServer.setStatus(false);
+
+        PlayException exception = assertThrows(PlayException.class,
+                () -> playService.play(mediaServer, DEVICE_ID, CHANNEL_GB_ID, null, (code, msg, data) -> { }));
+
+        assertEquals(ErrorCode.ERROR100.getCode(), exception.getCode());
+        assertEquals("无可用zlm", exception.getMsg());
+    }
+
+    @Test
+    void playBackShouldRejectOfflineSelectedMediaServerWithUnifiedMessage() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        device.setServerId("server-1");
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+        MediaServer mediaServer = new MediaServer();
+        mediaServer.setId("zlm-1");
+        mediaServer.setStatus(false);
+
+        when(userSetting.getServerId()).thenReturn("server-1");
+        when(mediaServerService.getMediaServerForMinimumLoad(null)).thenReturn(mediaServer);
+
+        PlayException exception = assertThrows(PlayException.class,
+                () -> playService.playBack(device, channel, "2026-01-01 12:00:00", "2026-01-01 13:00:00",
+                        (code, msg, data) -> { }));
+
+        assertEquals(ErrorCode.ERROR100.getCode(), exception.getCode());
+        assertEquals("无可用zlm", exception.getMsg());
+    }
+
+    @Test
+    void downloadShouldReportOfflineMediaServerViaCallback() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        device.setServerId("server-1");
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+        MediaServer mediaServer = new MediaServer();
+        mediaServer.setId("zlm-1");
+        mediaServer.setStatus(false);
+        int[] resultCode = {Integer.MIN_VALUE};
+        String[] resultMsg = {null};
+
+        when(userSetting.getServerId()).thenReturn("server-1");
+        when(mediaServerService.getMediaServerForMinimumLoad(null)).thenReturn(mediaServer);
+
+        playService.download(device, channel, "2026-01-01 12:00:00", "2026-01-01 13:00:00", 1,
+                (code, msg, data) -> {
+                    resultCode[0] = code;
+                    resultMsg[0] = msg;
+                });
+
+        assertEquals(ErrorCode.ERROR100.getCode(), resultCode[0]);
+        assertEquals("无可用zlm", resultMsg[0]);
+    }
+
+    @Test
+    void playTimeoutShouldCleanOldSessionAndReleaseClaim() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        device.setServerId("server-1");
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+        MediaServer mediaServer = new MediaServer();
+        InviteInfo inviteInfo = playingInviteInfo(mediaServer);
+        inviteInfo.setType(InviteSessionType.PLAY);
+
+        when(userSetting.getServerId()).thenReturn("server-1");
+        when(inviteStreamService.getInviteInfo(InviteSessionType.PLAY, CHANNEL_ID, null)).thenReturn(inviteInfo);
+
+        playService.playTimeout(device, channel);
+
+        verify(dialogTerminationService).stopDevice(device, channel, InviteSessionType.PLAY, null);
+        verify(inviteStreamService).removeInviteInfo(inviteInfo);
+        verify(deviceChannelService).stopPlay(CHANNEL_ID);
+        verify(receiveRtpServerService).closeRTPServer(mediaServer, MediaStreamUtil.RTP_APP, STREAM);
+        verify(inviteStreamService).call(InviteSessionType.PLAY, CHANNEL_ID, null,
+                InviteErrorCode.ERROR_FOR_INVITE_TIMEOUT.getCode(),
+                InviteErrorCode.ERROR_FOR_INVITE_TIMEOUT.getMsg(), null);
+    }
+
+    @Test
+    void playTimeoutShouldCloseRtpServerWhenNoStreamInfoYet() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        device.setServerId("server-1");
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+        MediaServer mediaServer = new MediaServer();
+        InviteInfo inviteInfo = InviteInfo.getInviteInfo(DEVICE_ID, CHANNEL_ID, STREAM, null,
+                "mediaServer", null, null, "UDP", InviteSessionType.PLAY, InviteSessionStatus.ready);
+
+        when(userSetting.getServerId()).thenReturn("server-1");
+        when(inviteStreamService.getInviteInfo(InviteSessionType.PLAY, CHANNEL_ID, null)).thenReturn(inviteInfo);
+        when(mediaServerService.getOne("mediaServer")).thenReturn(mediaServer);
+
+        playService.playTimeout(device, channel);
+
+        verify(receiveRtpServerService).closeRTPServer(mediaServer, MediaStreamUtil.RTP_APP, STREAM);
+        verify(inviteStreamService).call(InviteSessionType.PLAY, CHANNEL_ID, null,
+                InviteErrorCode.ERROR_FOR_INVITE_TIMEOUT.getCode(),
+                InviteErrorCode.ERROR_FOR_INVITE_TIMEOUT.getMsg(), null);
+    }
+
+    private InviteInfo playingInviteInfo(MediaServer mediaServer) {
+        InviteInfo inviteInfo = InviteInfo.getInviteInfo(DEVICE_ID, CHANNEL_ID, STREAM, null,
+                "mediaServer", null, null, "UDP", InviteSessionType.PLAY, InviteSessionStatus.ok);
+        StreamInfo streamInfo = new StreamInfo();
+        streamInfo.setApp(MediaStreamUtil.RTP_APP);
+        streamInfo.setStream(STREAM);
+        streamInfo.setMediaServer(mediaServer);
+        inviteInfo.setStreamInfo(streamInfo);
+        inviteInfo.setCreateTime(System.currentTimeMillis());
+        return inviteInfo;
     }
 
     private MediaDepartureEvent departureEvent() {

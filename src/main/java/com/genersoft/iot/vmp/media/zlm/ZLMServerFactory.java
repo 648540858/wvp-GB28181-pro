@@ -4,7 +4,9 @@ import com.alibaba.fastjson2.JSONArray;
 import com.genersoft.iot.vmp.common.CommonCallback;
 import com.genersoft.iot.vmp.gb28181.bean.SendRtpInfo;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
+import com.genersoft.iot.vmp.media.exception.MediaServerOperationException;
 import com.genersoft.iot.vmp.media.zlm.dto.ZLMResult;
+import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -30,29 +32,34 @@ public class ZLMServerFactory {
      * @return
      */
     public int createRTPServer(MediaServer mediaServerItem, String app, String streamId, long ssrc, Integer port, Boolean onlyAuto, Boolean disableAudio, Boolean reUsePort, Integer tcpMode) {
-        int result = -1;
         // 查询此rtp server 是否已经存在
         ZLMResult<?> rtpInfoResult = zlmresTfulUtils.getRtpInfo(mediaServerItem, streamId);
-        if(rtpInfoResult.getCode() == 0){
-            if (rtpInfoResult.getExist() != null && rtpInfoResult.getExist()) {
-                result = rtpInfoResult.getLocal_port();
-                if (result == 0) {
-                    // 此时说明rtpServer已经创建但是流还没有推上来
-                    // 此时重新打开rtpServer
-                    Map<String, Object> param = new HashMap<>();
-                    param.put("stream_id", streamId);
-                    ZLMResult<?> zlmResult = zlmresTfulUtils.closeRtpServer(mediaServerItem, param);
-                    if (zlmResult != null ) {
-                        if (zlmResult.getCode() == 0) {
-                            return createRTPServer(mediaServerItem, app, streamId, ssrc, port, onlyAuto, disableAudio, reUsePort, tcpMode);
-                        }else {
-                            log.warn("[开启rtpServer], 重启RtpServer错误");
-                        }
-                    }
+        if (rtpInfoResult == null) {
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: 查询RTP Server失败, ZLM无响应");
+        }
+        if (rtpInfoResult.getCode() != 0) {
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: 查询RTP Server失败, " + rtpInfoResult.getMsg());
+        }
+        if (rtpInfoResult.getExist() != null && rtpInfoResult.getExist()) {
+            int result = rtpInfoResult.getLocal_port() == null ? 0 : rtpInfoResult.getLocal_port();
+            if (result == 0) {
+                // 此时说明rtpServer已经创建但是流还没有推上来
+                // 此时重新打开rtpServer
+                Map<String, Object> closeParam = new HashMap<>();
+                closeParam.put("stream_id", streamId);
+                ZLMResult<?> zlmResult = zlmresTfulUtils.closeRtpServer(mediaServerItem, closeParam);
+                if (zlmResult != null && zlmResult.getCode() == 0) {
+                    return createRTPServer(mediaServerItem, app, streamId, ssrc, port, onlyAuto, disableAudio, reUsePort, tcpMode);
                 }
-                return result;
+                throw new MediaServerOperationException(
+                        InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                        "媒体服务节点调用失败: 重启RTP Server失败, "
+                                + (zlmResult == null ? "ZLM无响应" : zlmResult.getMsg()));
             }
-        }else if(rtpInfoResult.getCode() == -2){
             return result;
         }
 
@@ -85,17 +92,18 @@ public class ZLMServerFactory {
         }
 
         ZLMResult<?> zlmResult = zlmresTfulUtils.openRtpServer(mediaServerItem, param);
-        if (zlmResult != null) {
-            if (zlmResult.getCode() == 0) {
-                result= zlmResult.getPort();
-            }else {
-                log.error("创建RTP Server 失败 {}: ", zlmResult.getMsg());
-            }
-        }else {
-            //  检查ZLM状态
-            log.error("创建RTP Server 失败 {}: 请检查ZLM服务", param.get("port"));
+        if (zlmResult == null) {
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: 创建RTP Server失败, ZLM无响应");
         }
-        return result;
+        if (zlmResult.getCode() != 0) {
+            log.error("创建RTP Server 失败 {}: ", zlmResult.getMsg());
+            throw new MediaServerOperationException(
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    "媒体服务节点调用失败: 创建RTP Server失败, " + zlmResult.getMsg());
+        }
+        return zlmResult.getPort() == null ? 0 : zlmResult.getPort();
     }
 
     public boolean closeRtpServer(MediaServer serverItem, String app, String streamId) {

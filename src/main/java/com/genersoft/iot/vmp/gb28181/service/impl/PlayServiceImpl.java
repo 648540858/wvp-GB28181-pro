@@ -21,6 +21,7 @@ import com.genersoft.iot.vmp.gb28181.utils.SipUtils;
 import com.genersoft.iot.vmp.media.bean.MediaInfo;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
 import com.genersoft.iot.vmp.media.bean.RecordInfo;
+import com.genersoft.iot.vmp.media.exception.MediaServerOperationException;
 import com.genersoft.iot.vmp.media.event.hook.Hook;
 import com.genersoft.iot.vmp.media.event.hook.HookSubscribe;
 import com.genersoft.iot.vmp.media.event.hook.HookType;
@@ -344,37 +345,42 @@ public class PlayServiceImpl implements IPlayService {
                     startTime, endTime
             );
 
+            try {
+                requireAvailableMediaServer(event.getMediaServer());
+            } catch (PlayException e) {
+                log.warn("[ZLM HOOK] 回放流未找到，无可用zlm，不发起自动回放: {}", e.getMsg());
+                return;
+            }
             playBack(event.getMediaServer(), device, deviceChannel, startTime, endTime, (code, msg, data) -> {});
         }
     }
 
     @Override
     public void play(Device device, DeviceChannel channel, ErrorCallback<StreamInfo> callback) {
-
+        if (device == null) {
+            throw new PlayException(ErrorCode.ERROR100.getCode(), "设备不存在");
+        }
+        if (channel == null) {
+            throw new PlayException(ErrorCode.ERROR100.getCode(), "通道不存在");
+        }
         // 判断设备是否属于当前平台, 如果不属于则发起自动调用
         if (!userSetting.getServerId().equals(device.getServerId())) {
             redisRpcPlayService.play(device.getServerId(), channel.getId(), callback);
             return;
         }
-        MediaServer mediaServerItem = getNewMediaServerItem(device);
-        if (mediaServerItem == null) {
-            log.warn("[点播] 未找到可用的zlm deviceId: {},channelId:{}", device.getDeviceId(), channel.getDeviceId());
-            throw new ControllerException(ErrorCode.ERROR100.getCode(), "未找到可用的zlm");
-        }
+        MediaServer mediaServerItem = requireAvailableMediaServer(device);
         play(mediaServerItem, device, channel, null, userSetting.getRecordSip(), callback);
     }
 
     @Override
     public SSRCInfo play(MediaServer mediaServerItem, String deviceId, String channelId, String ssrc, ErrorCallback<StreamInfo> callback) {
-        if (mediaServerItem == null) {
-            log.warn("[点播] 未找到可用的zlm deviceId: {},channelId:{}", deviceId, channelId);
-            throw new ControllerException(ErrorCode.ERROR100.getCode(), "未找到可用的zlm");
-        }
+        requireAvailableMediaServer(mediaServerItem);
         Device device = redisCatchStorage.getDevice(deviceId);
-        if (device.getStreamMode().equalsIgnoreCase("TCP-ACTIVE") && !mediaServerItem.isRtpEnable()) {
-            log.warn("[点播] 单端口收流时不支持TCP主动方式收流 deviceId: {},channelId:{}", deviceId, channelId);
-            throw new ControllerException(ErrorCode.ERROR100.getCode(), "单端口收流时不支持TCP主动方式收流");
+        if (device == null) {
+            log.warn("[点播] 未找到设备 deviceId: {},channelId:{}", deviceId, channelId);
+            throw new PlayException(ErrorCode.ERROR100.getCode(), "设备不存在");
         }
+        checkTcpActiveSupport(device, mediaServerItem, channelId, "[点播]");
         DeviceChannel channel = deviceChannelService.getOneForSource(deviceId, channelId);
         if (channel == null) {
             log.warn("[点播] 未找到通道 deviceId: {},channelId:{}", deviceId, channelId);
@@ -386,15 +392,6 @@ public class PlayServiceImpl implements IPlayService {
 
     private SSRCInfo play(MediaServer mediaServer, Device device, DeviceChannel channel, String ssrc, Boolean record,
                           ErrorCallback<StreamInfo> callback) {
-        if (mediaServer == null ) {
-            if (callback != null) {
-                callback.run(InviteErrorCode.ERROR_FOR_PARAMETER_ERROR.getCode(),
-                        InviteErrorCode.ERROR_FOR_PARAMETER_ERROR.getMsg(),
-                        null);
-            }
-            return null;
-        }
-
         InviteInfo inviteInfoInCatch = inviteStreamService.getInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
         if (inviteInfoInCatch != null && inviteInfoInCatch.getStreamInfo() != null) {
             StreamInfo streamInfo = inviteInfoInCatch.getStreamInfo();
@@ -419,15 +416,20 @@ public class PlayServiceImpl implements IPlayService {
                     log.warn("[点播] 流已存在但缺少 SIP 事务，清理后重新点播， 设备编号: {}, 通道编号: {}, 流：{}",
                             device.getDeviceId(), channel.getDeviceId(), streamId);
                 } else {
-                    // 流不存在，清理异常状态后重新点播
-                    log.warn("[点播] 已存在点播信息但流不存在，重新点播， 设备编号: {}, 通道编号: {}", device.getDeviceId(), channel.getDeviceId());
+                    // 流不存在，先终止设备旧会话再重新点播
+                    log.warn("[点播] 已存在点播信息但流不存在，终止旧会话后重新点播， 设备编号: {}, 通道编号: {}",
+                            device.getDeviceId(), channel.getDeviceId());
                 }
-                receiveRtpServerService.closeRTPServer(mediaInfo, MediaStreamUtil.RTP_APP, streamId);
+                terminatePlayDialogs(device, channel);
+                closeRtpServerForInviteInfo(inviteInfoInCatch);
                 deviceChannelService.stopPlay(channel.getId());
                 inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
             }else {
                 // 缓存中流ID为空，清理异常数据后重新点播
                 log.warn("[点播] 缓存中streamId为null，清理异常数据后重新点播， 设备编号: {}, 通道编号: {}", device.getDeviceId(), channel.getDeviceId());
+                terminatePlayDialogs(device, channel);
+                closeRtpServerForInviteInfo(inviteInfoInCatch);
+                deviceChannelService.stopPlay(channel.getId());
                 inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
             }
         }
@@ -455,8 +457,26 @@ public class PlayServiceImpl implements IPlayService {
                 return inviteInfoForConfirm.getSsrcInfo();
             }
         }
+        // 已取得认领但没有可复用的在途流，说明是上次点播或服务重启遗留的旧会话，先终止设备侧会话再重新点播
+        if (inviteInfoForConfirm != null) {
+            log.warn("[点播] 发现残留点播信息，终止旧会话后重新点播， 设备编号: {}, 通道编号: {}, 流：{}",
+                    device.getDeviceId(), channel.getDeviceId(), inviteInfoForConfirm.getStream());
+            terminatePlayDialogs(device, channel);
+            closeRtpServerForInviteInfo(inviteInfoForConfirm);
+            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
+            deviceChannelService.stopPlay(channel.getId());
+        }
 
         String streamId = String.format("%s_%s", device.getDeviceId(), channel.getDeviceId());
+        // 即使 Redis 中没有旧 InviteInfo，ZLM 上仍可能残留同名国标流；不先关闭会导致新推流被 ZLM 以 media source already existed 拒绝
+        if (Boolean.TRUE.equals(mediaServerService.isStreamReady(mediaServer, MediaStreamUtil.RTP_APP, streamId))) {
+            log.warn("[点播] 发现 ZLM 残留同名流，关闭后重新点播, 设备编号: {}, 通道编号: {}, 流：{}",
+                    device.getDeviceId(), channel.getDeviceId(), streamId);
+            terminatePlayDialogs(device, channel);
+            receiveRtpServerService.closeRTPServer(mediaServer, MediaStreamUtil.RTP_APP, streamId);
+            deviceChannelService.stopPlay(channel.getId());
+            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
+        }
 
         try {
             SSRCInfo ssrcInfo = receiveRtpServerService.openGbRTPServerForPlay(mediaServer, device, channel, ssrc,
@@ -503,10 +523,13 @@ public class PlayServiceImpl implements IPlayService {
             });
             if (ssrcInfo == null || ssrcInfo.getPort() <= 0) {
                 log.info("[点播端口/SSRC]获取失败，设备编号：{}, 通道编号：{},ssrcInfo；{}", device.getDeviceId(), channel.getDeviceId(), ssrcInfo);
+                String message = "开启点播收流失败: 媒体服务节点未返回可用端口, port="
+                        + (ssrcInfo == null ? "null" : ssrcInfo.getPort());
                 inviteStreamService.call(InviteSessionType.PLAY, channel.getId(), null,
-                        InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getCode(),
-                        InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getMsg(),
+                        InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                        message,
                         null);
+                inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
                 return null;
             }
             String sdpIp = !ObjectUtils.isEmpty(device.getSdpIp()) ? device.getSdpIp() : mediaServer.getSdpIp();
@@ -551,11 +574,25 @@ public class PlayServiceImpl implements IPlayService {
                 inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
             }
             return ssrcInfo;
+        } catch (PlayException e) {
+            log.error("[点播] 点播失败，释放点播请求， deviceId: {}, channelId: {}, reason: {}",
+                    device.getDeviceId(), channel.getDeviceId(), e.getMsg());
+            inviteStreamService.call(InviteSessionType.PLAY, channel.getId(), null, e.getCode(), e.getMsg(), null);
+            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
+            return null;
+        } catch (MediaServerOperationException e) {
+            log.error("[点播] 媒体服务节点调用失败，释放点播请求， deviceId: {}, channelId: {}, reason: {}",
+                    device.getDeviceId(), channel.getDeviceId(), e.getReason());
+            inviteStreamService.call(InviteSessionType.PLAY, channel.getId(), null, e.getCode(), e.getReason(), null);
+            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
+            return null;
         } catch (Throwable e) {
             log.error("[点播] 未知异常，释放点播请求， deviceId: {}, channelId: {}", device.getDeviceId(), channel.getDeviceId(), e);
+            String message = "点播失败: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             inviteStreamService.call(InviteSessionType.PLAY, channel.getId(), null,
-                    InviteErrorCode.ERROR_FOR_SIP_SENDING_FAILED.getCode(),
-                    InviteErrorCode.ERROR_FOR_SIP_SENDING_FAILED.getMsg(), null);
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                    message, null);
+            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
             return null;
         }
     }
@@ -762,6 +799,9 @@ public class PlayServiceImpl implements IPlayService {
                 inviteInfo.setStatus(InviteSessionStatus.ok);
                 inviteInfo.setStreamInfo(streamInfo);
                 inviteStreamService.updateInviteInfo(inviteInfo);
+            } else {
+                log.warn("[点播] 流注册成功但未找到 InviteInfo, deviceId: {}, channelId: {}, stream: {}",
+                        device.getDeviceId(), channel.getDeviceId(), streamInfo.getStream());
             }
         }
         return streamInfo;
@@ -815,14 +855,8 @@ public class PlayServiceImpl implements IPlayService {
             return;
         }
 
-        MediaServer newMediaServerItem = getNewMediaServerItem(device);
-        if (newMediaServerItem == null) {
-            throw new ControllerException(ErrorCode.ERROR100.getCode(), "未找到可用的节点");
-        }
-        if (device.getStreamMode().equalsIgnoreCase("TCP-ACTIVE") && ! newMediaServerItem.isRtpEnable()) {
-            log.warn("[录像回放] 单端口收流时不支持TCP主动方式收流 deviceId: {},channelId:{}", device.getDeviceId(), channel.getDeviceId());
-            throw new ControllerException(ErrorCode.ERROR100.getCode(), "单端口收流时不支持TCP主动方式收流");
-        }
+        MediaServer newMediaServerItem = requireAvailableMediaServer(device);
+        checkTcpActiveSupport(device, newMediaServerItem, channel.getDeviceId(), "[录像回放]");
 
         playBack(newMediaServerItem, device, channel, startTime, endTime, callback);
     }
@@ -885,10 +919,13 @@ public class PlayServiceImpl implements IPlayService {
             });
             if (ssrcInfo == null || ssrcInfo.getPort() <= 0) {
                 log.info("[回放端口/SSRC]获取失败，deviceId={},channelId={},ssrcInfo={}", device.getDeviceId(), channel.getDeviceId(), ssrcInfo);
+                String message = "开启回放收流失败: 媒体服务节点未返回可用端口, port="
+                        + (ssrcInfo == null ? "null" : ssrcInfo.getPort());
                 inviteStreamService.call(InviteSessionType.PLAYBACK, channel.getId(), stream,
-                        InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getCode(),
-                        InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getMsg(),
+                        InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                        message,
                         null);
+                inviteStreamService.removeInviteInfo(InviteSessionType.PLAYBACK, channel.getId(), stream);
                 return;
             }
 
@@ -925,10 +962,21 @@ public class PlayServiceImpl implements IPlayService {
                 receiveRtpServerService.closeRTPServer(mediaServer, ssrcInfo.getApp(), ssrcInfo.getStream());
                 inviteStreamService.removeInviteInfo(inviteInfo);
             }
+        } catch (PlayException e) {
+            log.error("[录像回放] 回放失败，释放回放请求， deviceId: {}, channelId: {}, reason: {}",
+                    device.getDeviceId(), channel.getDeviceId(), e.getMsg());
+            inviteStreamService.call(InviteSessionType.PLAYBACK, channel.getId(), stream, e.getCode(), e.getMsg(), null);
+            inviteStreamService.removeInviteInfo(InviteSessionType.PLAYBACK, channel.getId(), stream);
+        } catch (MediaServerOperationException e) {
+            log.error("[录像回放] 媒体服务节点调用失败，释放回放请求， deviceId: {}, channelId: {}, reason: {}",
+                    device.getDeviceId(), channel.getDeviceId(), e.getReason());
+            inviteStreamService.call(InviteSessionType.PLAYBACK, channel.getId(), stream, e.getCode(), e.getReason(), null);
+            inviteStreamService.removeInviteInfo(InviteSessionType.PLAYBACK, channel.getId(), stream);
         } catch (Throwable e) {
             log.error("[录像回放] 未知异常，释放回放请求， deviceId: {}, channelId({}): {}", device.getDeviceId(), channel.getDeviceId(), channel.getId(), e);
+            String message = "录像回放失败: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             inviteStreamService.call(InviteSessionType.PLAYBACK, channel.getId(), stream,
-                    InviteErrorCode.FAIL.getCode(), "录像回放异常", null);
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(), message, null);
         }
     }
 
@@ -1047,17 +1095,23 @@ public class PlayServiceImpl implements IPlayService {
 
     @Override
     public void download(Device device, DeviceChannel channel, String startTime, String endTime, int downloadSpeed, ErrorCallback<StreamInfo> callback) {
-
+        if (device == null) {
+            throw new ControllerException(ErrorCode.ERROR100.getCode(), "设备不存在");
+        }
+        if (channel == null) {
+            throw new ControllerException(ErrorCode.ERROR100.getCode(), "通道不存在");
+        }
         if (!userSetting.getServerId().equals(device.getServerId())) {
             redisRpcPlayService.download(device.getServerId(), channel.getId(), startTime, endTime, downloadSpeed, callback);
             return;
         }
 
-        MediaServer newMediaServerItem = this.getNewMediaServerItem(device);
-        if (newMediaServerItem == null) {
-            callback.run(InviteErrorCode.ERROR_FOR_ASSIST_NOT_READY.getCode(),
-                    InviteErrorCode.ERROR_FOR_ASSIST_NOT_READY.getMsg(),
-                    null);
+        MediaServer newMediaServerItem;
+        try {
+            newMediaServerItem = requireAvailableMediaServer(device);
+        } catch (PlayException e) {
+            log.warn("[录像下载] {}", e.getMsg());
+            callback.run(e.getCode(), e.getMsg(), null);
             return;
         }
 
@@ -1066,13 +1120,6 @@ public class PlayServiceImpl implements IPlayService {
 
 
     private void download(MediaServer mediaServer, Device device, DeviceChannel channel, String startTime, String endTime, int downloadSpeed, ErrorCallback<StreamInfo> callback) {
-        if (mediaServer == null ) {
-            callback.run(InviteErrorCode.ERROR_FOR_PARAMETER_ERROR.getCode(),
-                    InviteErrorCode.ERROR_FOR_PARAMETER_ERROR.getMsg(),
-                    null);
-            return;
-        }
-
         String stream = receiveRtpServerService.getPlaybackStream(device, channel, startTime, endTime);
 
         // 原子认领下载发起权，并发请求只有一个能发起invite，其余等待结果
@@ -1129,10 +1176,13 @@ public class PlayServiceImpl implements IPlayService {
             });
             if (ssrcInfo == null || ssrcInfo.getPort() <= 0) {
                 log.info("[录像下载端口/SSRC]获取失败，deviceId={},channelId={},ssrcInfo={}", device.getDeviceId(), channel.getDeviceId(), ssrcInfo);
+                String message = "开启录像下载收流失败: 媒体服务节点未返回可用端口, port="
+                        + (ssrcInfo == null ? "null" : ssrcInfo.getPort());
                 inviteStreamService.call(InviteSessionType.DOWNLOAD, channel.getId(), stream,
-                        InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getCode(),
-                        InviteErrorCode.ERROR_FOR_RESOURCE_EXHAUSTION.getMsg(),
+                        InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(),
+                        message,
                         null);
+                inviteStreamService.removeInviteInfo(InviteSessionType.DOWNLOAD, channel.getId(), stream);
                 return;
             }
             log.info("[录像下载] deviceId: {}, channelId: {}, 开始时间： {}, 结束时间： {}， 下载速度：{}, 收流端口：{}, 收流模式：{}, SSRC: {}({}), SSRC校验：{}",
@@ -1194,10 +1244,21 @@ public class PlayServiceImpl implements IPlayService {
                 receiveRtpServerService.closeRTPServer(mediaServer, ssrcInfo.getApp(), ssrcInfo.getStream());
                 inviteStreamService.removeInviteInfo(inviteInfo);
             }
+        } catch (PlayException e) {
+            log.error("[录像下载] 下载失败，释放下载请求， deviceId: {}, channelId: {}, reason: {}",
+                    device.getDeviceId(), channel.getDeviceId(), e.getMsg());
+            inviteStreamService.call(InviteSessionType.DOWNLOAD, channel.getId(), stream, e.getCode(), e.getMsg(), null);
+            inviteStreamService.removeInviteInfo(InviteSessionType.DOWNLOAD, channel.getId(), stream);
+        } catch (MediaServerOperationException e) {
+            log.error("[录像下载] 媒体服务节点调用失败，释放下载请求， deviceId: {}, channelId: {}, reason: {}",
+                    device.getDeviceId(), channel.getDeviceId(), e.getReason());
+            inviteStreamService.call(InviteSessionType.DOWNLOAD, channel.getId(), stream, e.getCode(), e.getReason(), null);
+            inviteStreamService.removeInviteInfo(InviteSessionType.DOWNLOAD, channel.getId(), stream);
         } catch (Throwable e) {
             log.error("[录像下载] 未知异常，释放下载请求， deviceId: {}, channelId({}): {}", device.getDeviceId(), channel.getDeviceId(), channel.getId(), e);
+            String message = "录像下载失败: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             inviteStreamService.call(InviteSessionType.DOWNLOAD, channel.getId(), stream,
-                    InviteErrorCode.FAIL.getCode(), "录像下载异常", null);
+                    InviteErrorCode.ERROR_FOR_MEDIA_SERVER_CALL_FAILED.getCode(), message, null);
         }
     }
 
@@ -1861,14 +1922,116 @@ public class PlayServiceImpl implements IPlayService {
             if (type == InviteSessionType.PLAY) {
                 deviceChannelService.stopPlay(channel.getId());
             }
-            if (inviteInfo != null && inviteInfo.getStreamInfo() != null) {
-                receiveRtpServerService.closeRTPServer(inviteInfo.getStreamInfo().getMediaServer(),
-                        MediaStreamUtil.RTP_APP, inviteInfo.getStream());
-            }
+            closeRtpServerForInviteInfo(inviteInfo);
             if (failed > 0) {
                 log.warn("[停止点播/回放/下载] {}/{} 有 {} 个 BYE 发送失败", device.getDeviceId(),
                         channel.getDeviceId(), failed);
             }
+        }
+    }
+
+    @Override
+    public void playTimeout(Device device, DeviceChannel channel) {
+        if (channel == null) {
+            return;
+        }
+        try {
+            if (device != null) {
+                stop(InviteSessionType.PLAY, device, channel, null);
+            } else {
+                inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
+                deviceChannelService.stopPlay(channel.getId());
+            }
+        } catch (Exception e) {
+            log.error("[点播超时] 清理旧会话异常, deviceId: {}, channelId: {}",
+                    device == null ? null : device.getDeviceId(), channel.getDeviceId(), e);
+            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
+            deviceChannelService.stopPlay(channel.getId());
+        } finally {
+            inviteStreamService.call(InviteSessionType.PLAY, channel.getId(), null,
+                    InviteErrorCode.ERROR_FOR_INVITE_TIMEOUT.getCode(),
+                    InviteErrorCode.ERROR_FOR_INVITE_TIMEOUT.getMsg(), null);
+        }
+    }
+
+    @Override
+    public void playTimeout(CommonGBChannel channel) {
+        if (channel == null) {
+            return;
+        }
+        DeviceChannel deviceChannel = deviceChannelService.getOneForSourceById(channel.getGbId());
+        if (deviceChannel == null) {
+            log.warn("[点播超时] 未找到通道: {}", channel.getGbId());
+            return;
+        }
+        Device device = deviceService.getDevice(channel.getDataDeviceId());
+        playTimeout(device, deviceChannel);
+    }
+
+    /**
+     * 校验媒体服务节点是否可用。只判断节点选择结果和状态字段，不主动探测 ZLM。
+     */
+    private MediaServer requireAvailableMediaServer(MediaServer mediaServer) {
+        if (mediaServer == null || !mediaServer.isStatus()) {
+            log.warn("[点播] 无可用zlm, mediaServerId={}",
+                    mediaServer == null ? null : mediaServer.getId());
+            throw new PlayException(ErrorCode.ERROR100.getCode(), "无可用zlm");
+        }
+        return mediaServer;
+    }
+
+    /**
+     * 按设备配置选择媒体服务节点并校验可用性。
+     */
+    private MediaServer requireAvailableMediaServer(Device device) {
+        return requireAvailableMediaServer(getNewMediaServerItem(device));
+    }
+
+    private void checkTcpActiveSupport(Device device, MediaServer mediaServer, String channelId, String logPrefix) {
+        if (device.getStreamMode().equalsIgnoreCase("TCP-ACTIVE") && !mediaServer.isRtpEnable()) {
+            log.warn("{} 单端口收流时不支持TCP主动方式收流 deviceId: {},channelId:{}",
+                    logPrefix, device.getDeviceId(), channelId);
+            throw new ControllerException(ErrorCode.ERROR100.getCode(), "单端口收流时不支持TCP主动方式收流");
+        }
+    }
+
+    /**
+     * 终止该通道设备侧旧的 PLAY 会话。
+     */
+    private void terminatePlayDialogs(Device device, DeviceChannel channel) {
+        if (device == null || channel == null) {
+            return;
+        }
+        int failed = dialogTerminationService.stopDevice(device, channel, InviteSessionType.PLAY, null);
+        if (failed > 0) {
+            log.warn("[点播] 终止设备旧会话有 {} 个 BYE 发送失败, deviceId: {}, channelId: {}",
+                    failed, device.getDeviceId(), channel.getDeviceId());
+        }
+    }
+
+    /**
+     * 关闭 InviteInfo 对应的 RTP 收流。流信息尚未生成时使用 InviteInfo 上的媒体节点和流 ID 回收。
+     */
+    private void closeRtpServerForInviteInfo(InviteInfo inviteInfo) {
+        if (inviteInfo == null) {
+            return;
+        }
+        MediaServer mediaServer = null;
+        if (inviteInfo.getStreamInfo() != null) {
+            mediaServer = inviteInfo.getStreamInfo().getMediaServer();
+        }
+        if (mediaServer == null && inviteInfo.getMediaServerId() != null) {
+            mediaServer = mediaServerService.getOne(inviteInfo.getMediaServerId());
+        }
+        String stream = null;
+        if (inviteInfo.getStreamInfo() != null && inviteInfo.getStreamInfo().getStream() != null) {
+            stream = inviteInfo.getStreamInfo().getStream();
+        }
+        if (stream == null) {
+            stream = inviteInfo.getStream();
+        }
+        if (mediaServer != null && stream != null) {
+            receiveRtpServerService.closeRTPServer(mediaServer, MediaStreamUtil.RTP_APP, stream);
         }
     }
 
@@ -1905,10 +2068,7 @@ public class PlayServiceImpl implements IPlayService {
         if (inviteInfo.getType() == InviteSessionType.PLAY) {
             deviceChannelService.stopPlay(channel.getId());
         }
-        if (inviteInfo.getStreamInfo() != null) {
-            receiveRtpServerService.closeRTPServer(inviteInfo.getStreamInfo().getMediaServer(),
-                    MediaStreamUtil.RTP_APP, inviteInfo.getStream());
-        }
+        closeRtpServerForInviteInfo(inviteInfo);
         if (failed > 0) {
             log.warn("[停止点播/回放/下载] {}/{} 有 {} 个 BYE 发送失败",
                     device.getDeviceId(), channel.getDeviceId(), failed);
@@ -1923,12 +2083,12 @@ public class PlayServiceImpl implements IPlayService {
             throw new PlayException(Response.SERVER_INTERNAL_ERROR, "server internal error");
         }
         DeviceChannel deviceChannel = deviceChannelService.getOneForSourceById(channel.getGbId());
-
-        MediaServer mediaServerItem = getNewMediaServerItem(device);
-        if (mediaServerItem == null) {
-            log.warn("[点播] 未找到可用的zlm deviceId: {},channelId:{}", device.getDeviceId(), deviceChannel.getDeviceId());
-            throw new ControllerException(ErrorCode.ERROR100.getCode(), "未找到可用的zlm");
+        if (deviceChannel == null) {
+            log.warn("[点播] 未找到通道{}", channel.getGbDeviceId());
+            throw new PlayException(Response.SERVER_INTERNAL_ERROR, "server internal error");
         }
+
+        MediaServer mediaServerItem = requireAvailableMediaServer(device);
         play(mediaServerItem, device, deviceChannel, null, record, callback);
 
     }

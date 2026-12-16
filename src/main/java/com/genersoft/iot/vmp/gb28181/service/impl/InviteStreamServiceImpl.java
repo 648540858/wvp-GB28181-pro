@@ -184,6 +184,10 @@ public class InviteStreamServiceImpl implements IInviteStreamService {
             }
             if (inviteInfo.getStatus() != null) {
                 inviteInfoInRedis.setStatus(inviteInfo.getStatus());
+                if (InviteSessionStatus.ok == inviteInfo.getStatus()) {
+                    // 已成功建立的会话由流离开/停止流程回收，不能继续沿用 ready 阶段的超时时间，避免重启后被定时任务误删
+                    inviteInfoInRedis.setExpirationTime(null);
+                }
             }
 
             inviteInfoForUpdate = inviteInfoInRedis;
@@ -231,6 +235,22 @@ public class InviteStreamServiceImpl implements IInviteStreamService {
     @Override
     public InviteInfo getInviteInfo(InviteSessionType type, Integer channelId, String stream) {
         String key = VideoManagerConstants.INVITE_PREFIX;
+        if (type != null && channelId != null && stream != null) {
+            String objectKey = type + ":" + channelId + ":" + stream;
+            try {
+                Object value = redisTemplate.opsForHash().get(key, objectKey);
+                if (value instanceof InviteInfo) {
+                    return (InviteInfo) value;
+                }
+                if (value != null) {
+                    log.warn("[Redis-InviteInfo] 发现脏数据并清理: key={}, value={}", objectKey, value);
+                    redisTemplate.opsForHash().delete(key, objectKey);
+                }
+            } catch (Exception e) {
+                log.error("[Redis-InviteInfo] 查询异常: ", e);
+            }
+            return null;
+        }
         String keyPattern = (type != null ? type : "*") +
                 ":" + (channelId != null ? channelId : "*") +
                 ":" + (stream != null ? stream : "*");

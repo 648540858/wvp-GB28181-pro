@@ -63,11 +63,72 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         return request;
     }
 
+    /**
+     * 解析 WVP 节点返回的响应。目标节点不在线时 request 会返回 null，不能直接解引用。
+     */
+    @SuppressWarnings("unchecked")
+    private <T> WVPResult<T> parseWVPResult(RedisRpcResponse response, String action) {
+        if (response == null) {
+            log.warn("[redis-rpc] {}失败，目标WVP服务未响应", action);
+            return WVPResult.fail(ErrorCode.ERROR486.getCode(), action + "失败：目标WVP服务未响应");
+        }
+        Object body = response.getBody();
+        if (body != null) {
+            try {
+                WVPResult<?> result;
+                if (body instanceof WVPResult) {
+                    result = (WVPResult<?>) body;
+                } else if (body instanceof JSONObject) {
+                    result = ((JSONObject) body).toJavaObject(WVPResult.class);
+                } else {
+                    result = JSON.parseObject(body.toString(), WVPResult.class);
+                }
+                if (result != null) {
+                    return (WVPResult<T>) result;
+                }
+            } catch (Exception e) {
+                log.warn("[redis-rpc] {}响应体解析失败: body={}", action, body, e);
+            }
+        }
+        if (response.getStatusCode() != ErrorCode.SUCCESS.getCode()) {
+            String message = body == null ? ErrorCode.ERROR100.getMsg() : body.toString();
+            return WVPResult.fail(response.getStatusCode(), action + "失败：" + message);
+        }
+        return WVPResult.fail(ErrorCode.ERROR100.getCode(),
+                action + "失败：" + (body == null ? "目标WVP返回为空" : body.toString()));
+    }
+
+    private SyncStatus parseSyncStatus(RedisRpcResponse response, String serverId, String deviceId) {
+        SyncStatus syncStatus = new SyncStatus();
+        if (response == null) {
+            String message = "目标WVP服务[" + serverId + "]未响应，无法获取设备[" + deviceId + "]同步状态";
+            log.warn("[redis-rpc] {}", message);
+            syncStatus.setErrorMsg(message);
+            return syncStatus;
+        }
+        Object body = response.getBody();
+        if (response.getStatusCode() != ErrorCode.SUCCESS.getCode() || body == null) {
+            String message = body == null ? ErrorCode.ERROR100.getMsg() : body.toString();
+            syncStatus.setErrorMsg("获取设备[" + deviceId + "]同步状态失败：" + message);
+            return syncStatus;
+        }
+        try {
+            SyncStatus parsed = JSON.parseObject(body.toString(), SyncStatus.class);
+            if (parsed != null) {
+                return parsed;
+            }
+        } catch (Exception e) {
+            log.warn("[redis-rpc] 解析同步状态失败: body={}", body, e);
+        }
+        syncStatus.setErrorMsg("解析设备[" + deviceId + "]同步状态失败");
+        return syncStatus;
+    }
+
     @Override
     public SendRtpInfo getSendRtpItem(String callId) {
         RedisRpcRequest request = buildRequest("sendRtp/getSendRtpItem", callId);
         RedisRpcResponse response = redisRpcConfig.request(request, 10, TimeUnit.MILLISECONDS);
-        if (response.getBody() == null) {
+        if (response == null || response.getBody() == null) {
             return null;
         }
         return (SendRtpInfo)redisTemplate.opsForValue().get(response.getBody().toString());
@@ -79,7 +140,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("sendRtp/startSendRtp", callId);
         request.setToId(sendRtpItem.getServerId());
         RedisRpcResponse response = redisRpcConfig.request(request, 10, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "开始推流");
     }
 
     @Override
@@ -93,7 +154,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("sendRtp/stopSendRtp", callId);
         request.setToId(sendRtpItem.getServerId());
         RedisRpcResponse response = redisRpcConfig.request(request, 10, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "停止推流");
     }
 
     @Override
@@ -331,7 +392,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/devicesSync", deviceId);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 100, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "同步设备[" + deviceId + "]通道(目标WVP:" + serverId + ")");
     }
 
     @Override
@@ -339,7 +400,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/getChannelSyncStatus", deviceId);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 100, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), SyncStatus.class);
+        return parseSyncStatus(response, serverId, deviceId);
     }
 
     @Override
@@ -347,7 +408,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/deviceBasicConfig", JSONObject.toJSONString(basicParam));
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "设置设备基本参数");
     }
 
     @Override
@@ -355,7 +416,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/deviceVideoParamConfig", JSONObject.toJSONString(videoParamOpt));
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "设置视频参数");
     }
 
     @Override
@@ -367,7 +428,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/deviceConfigQuery", jsonObject);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "查询设备配置");
     }
 
     @Override
@@ -375,8 +436,12 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/teleboot", device.getDeviceId());
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
+        if (response == null) {
+            throw new ControllerException(ErrorCode.ERROR486.getCode(), "远程重启失败：目标WVP服务未响应");
+        }
         if (response.getStatusCode() != ErrorCode.SUCCESS.getCode()) {
-            throw new ControllerException(response.getStatusCode(), response.getBody().toString());
+            throw new ControllerException(response.getStatusCode(),
+                    response.getBody() == null ? ErrorCode.ERROR100.getMsg() : response.getBody().toString());
         }
     }
 
@@ -389,7 +454,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/record", jsonObject);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "设备录像控制");
     }
 
     @Override
@@ -400,7 +465,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/guard", jsonObject);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "设备布防撤防");
     }
 
     @Override
@@ -413,7 +478,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/resetAlarm", jsonObject);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "设备报警复位");
     }
 
     @Override
@@ -437,7 +502,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/homePosition", jsonObject);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "设备看守位控制");
     }
 
     @Override
@@ -478,7 +543,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/deviceStatus", device.getDeviceId());
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "查询设备状态");
     }
 
     @Override
@@ -486,7 +551,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/info", device.getDeviceId());
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "查询设备信息");
     }
 
     @Override
@@ -497,7 +562,7 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/queryPreset", jsonObject);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 60000, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "查询预置位");
     }
 
     @Override
@@ -515,6 +580,6 @@ public class RedisRpcServiceImpl implements IRedisRpcService {
         RedisRpcRequest request = buildRequest("device/alarm", jsonObject);
         request.setToId(serverId);
         RedisRpcResponse response = redisRpcConfig.request(request, 50, TimeUnit.MILLISECONDS);
-        return JSON.parseObject(response.getBody().toString(), WVPResult.class);
+        return parseWVPResult(response, "查询设备报警");
     }
 }

@@ -744,7 +744,7 @@ public class DeviceServiceImpl implements IDeviceService {
         if (device == null) {
             throw new ControllerException(ErrorCode.ERROR404.getCode(), "设备不存在");
         }
-        if (!userSetting.getServerId().equals(device.getServerId())) {
+        if (device.getServerId() != null && !userSetting.getServerId().equals(device.getServerId())) {
             return redisRpcService.getChannelSyncStatus(device.getServerId(), deviceId);
         }
         return catalogResponseMessageHandler.getChannelSyncProgress(deviceId);
@@ -877,6 +877,9 @@ public class DeviceServiceImpl implements IDeviceService {
         device.setUpdateTime(DateUtil.getNow());
         if(device.getStreamMode() == null) {
             device.setStreamMode("TCP-PASSIVE");
+        }
+        if (device.getServerId() == null || device.getServerId().isEmpty()) {
+            device.setServerId(userSetting.getServerId());
         }
         deviceMapper.addCustomDevice(device);
     }

@@ -182,6 +182,9 @@ public class InviteStreamServiceImpl implements IInviteStreamService {
             if (inviteInfo.getReceivePort() != null) {
                 inviteInfoInRedis.setReceivePort(inviteInfo.getReceivePort());
             }
+            if (inviteInfo.getDownloadRecordInfo() != null) {
+                inviteInfoInRedis.setDownloadRecordInfo(inviteInfo.getDownloadRecordInfo());
+            }
             if (inviteInfo.getStatus() != null) {
                 inviteInfoInRedis.setStatus(inviteInfo.getStatus());
                 if (InviteSessionStatus.ok == inviteInfo.getStatus()) {

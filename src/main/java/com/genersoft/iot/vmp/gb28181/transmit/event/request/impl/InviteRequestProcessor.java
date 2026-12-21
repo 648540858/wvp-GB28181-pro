@@ -350,7 +350,10 @@ public class InviteRequestProcessor extends SIPRequestProcessorParent implements
             mediaDescription = (MediaDescription) sdpMediaDescriptions.get(0);
         }
         if (mediaDescription != null) {
-            downloadSpeed = mediaDescription.getAttribute("downloadspeed");
+            String speedAttr = mediaDescription.getAttribute("downloadspeed");
+            if (speedAttr != null && !speedAttr.trim().isEmpty()) {
+                downloadSpeed = speedAttr.trim();
+            }
         }
         inviteInfo.setIp(sdp.getConnection().getAddress());
         inviteInfo.setPort(port);
@@ -366,7 +369,9 @@ public class InviteRequestProcessor extends SIPRequestProcessorParent implements
         content.append("o=" + inviteInfo.getTargetChannelId() + " 0 0 IN IP4 " + sdpIp + "\r\n");
         content.append("s=" + inviteInfo.getSessionName() + "\r\n");
         content.append("c=IN IP4 " + sdpIp + "\r\n");
-        if ("Playback".equalsIgnoreCase(inviteInfo.getSessionName())) {
+        if (("Playback".equalsIgnoreCase(inviteInfo.getSessionName())
+                || "Download".equalsIgnoreCase(inviteInfo.getSessionName()))
+                && inviteInfo.getStartTime() != null && inviteInfo.getStopTime() != null) {
             content.append("t=" + inviteInfo.getStartTime() + " " + inviteInfo.getStopTime() + "\r\n");
         } else {
             content.append("t=0 0\r\n");

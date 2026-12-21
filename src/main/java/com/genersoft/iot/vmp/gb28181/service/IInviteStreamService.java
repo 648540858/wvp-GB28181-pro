@@ -13,6 +13,11 @@ import java.util.List;
 public interface IInviteStreamService {
 
     /**
+     * 录像下载会话在流离开/设备 BYE 后的保留窗口（毫秒），等待 on_record_mp4 写入下载地址。
+     */
+    long DOWNLOAD_INVITE_KEEP_MS = 15 * 60 * 1000L;
+
+    /**
      * 更新点播的状态信息
      */
     void updateInviteInfo(InviteInfo inviteInfo);

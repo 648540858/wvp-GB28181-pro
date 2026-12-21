@@ -71,15 +71,6 @@ import java.util.Vector;
 @Service("playService")
 public class PlayServiceImpl implements IPlayService {
 
-    /**
-     * 录像下载会话在流离开后的保留窗口（毫秒）。
-     *
-     * <p>ZLM 停止推流时会先发 on_stream_changed(regist=false)，再回调 on_record_mp4，
-     * 而下载地址只在 on_record_mp4 钩子里写入 InviteInfo。因此流离开时不能立即删除下载会话，
-     * 需要保留到钩子执行完成；这里给一个足够宽的窗口，到期由 InviteStreamServiceImpl 的定时清理回收。</p>
-     */
-    private static final long DOWNLOAD_INVITE_KEEP_MS = 15 * 60 * 1000L;
-
     @Autowired
     private ISIPCommander cmder;
 
@@ -265,9 +256,9 @@ public class PlayServiceImpl implements IPlayService {
                 if (isRetainedDownloadSession(inviteInfo)) {
                     // 录像下载：保留会话信息，等待 on_record_mp4 钩子写入下载地址。
                     // 提前删除会导致钩子取不到 InviteInfo，前端查询下载进度时拿不到 downLoadFilePath。
-                    inviteStreamService.setInviteInfoCleanTime(inviteInfo, DOWNLOAD_INVITE_KEEP_MS);
+                    inviteStreamService.setInviteInfoCleanTime(inviteInfo, IInviteStreamService.DOWNLOAD_INVITE_KEEP_MS);
                     log.info("[流离开] 录像下载会话保留 {} 分钟，等待写入下载地址: stream={}, deviceId={}, channelId={}",
-                            DOWNLOAD_INVITE_KEEP_MS / (60 * 1000), event.getStream(),
+                            IInviteStreamService.DOWNLOAD_INVITE_KEEP_MS / (60 * 1000), event.getStream(),
                             inviteInfo.getDeviceId(), inviteInfo.getChannelId());
                 } else {
                     inviteStreamService.removeInviteInfo(inviteInfo);
@@ -1223,7 +1214,7 @@ public class PlayServiceImpl implements IPlayService {
                                     // 下载地址在返回给前端时再生成，避免key提前过期
                                     inviteInfoForNew.setDownloadRecordInfo(recordInfo);
                                     // 不可以马上移除会导致后续接口拿不到下载地址。
-                                    // 流离开后会话由 cleanTime 保留窗口控制回收（见 PlayServiceImpl 的 DOWNLOAD_INVITE_KEEP_MS）
+                                    // 流离开/设备 BYE 后会话由 cleanTime 保留窗口控制回收（见 IInviteStreamService.DOWNLOAD_INVITE_KEEP_MS）
                                     inviteStreamService.updateInviteInfo(inviteInfoForNew, 60*15L);
                                 } else {
                                     // 会话已被清理（例如 WVP 重启、保留窗口到期），地址无法写入缓存，
@@ -1270,13 +1261,10 @@ public class PlayServiceImpl implements IPlayService {
         if (inviteInfo == null) {
             String app = MediaStreamUtil.RTP_APP;
             StreamAuthorityInfo streamAuthorityInfo = redisCatchStorage.getStreamAuthorityInfo(app, stream);
-            if (streamAuthorityInfo != null) {
-                List<CloudRecordItem> allList = cloudRecordService.getAllList(null, app, stream, null, null, null, streamAuthorityInfo.getCallId(), null);
-                if (allList.isEmpty()) {
-                    log.warn("[获取下载进度] 未查询到录像下载的信息 {}/{}-{}", device.getDeviceId(), channel.getDeviceId(), stream);
-                    return null;
-                }
-
+            // 国标下载流一般没有 StreamAuthorityInfo，callId 为空时按 app+stream 查询云录像兜底
+            String callId = streamAuthorityInfo != null ? streamAuthorityInfo.getCallId() : null;
+            List<CloudRecordItem> allList = cloudRecordService.getAllList(null, app, stream, null, null, null, callId, null);
+            if (!allList.isEmpty()) {
                 String mediaServerId = allList.get(0).getMediaServerId();
                 MediaServer mediaServer = mediaServerService.getOne(mediaServerId);
                 if (mediaServer == null) {

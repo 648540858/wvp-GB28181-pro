@@ -67,7 +67,14 @@ public class GbChannelPlayServiceImpl implements IGbChannelPlayService {
         }else if ("Playback".equals(inviteInfo.getSessionName())) {
             playback(channel, inviteInfo.getStartTime(), inviteInfo.getStopTime(), callback);
         }else if ("Download".equals(inviteInfo.getSessionName())) {
-            Integer downloadSpeed = Integer.parseInt(inviteInfo.getDownloadSpeed());
+            int downloadSpeed = 4;
+            String speedStr = inviteInfo.getDownloadSpeed();
+            if (speedStr != null && !speedStr.trim().isEmpty()) {
+                try {
+                    downloadSpeed = Integer.parseInt(speedStr.trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
             // 国标通道
             download(channel, inviteInfo.getStartTime(), inviteInfo.getStopTime(), downloadSpeed, callback);
         }else {

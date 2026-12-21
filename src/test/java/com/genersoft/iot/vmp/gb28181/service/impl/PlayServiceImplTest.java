@@ -14,11 +14,15 @@ import com.genersoft.iot.vmp.gb28181.service.IDeviceService;
 import com.genersoft.iot.vmp.gb28181.service.IDialogTerminationService;
 import com.genersoft.iot.vmp.gb28181.service.IInviteStreamService;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
+import com.genersoft.iot.vmp.media.bean.RecordInfo;
 import com.genersoft.iot.vmp.media.event.media.MediaDepartureEvent;
 import com.genersoft.iot.vmp.media.exception.MediaServerOperationException;
 import com.genersoft.iot.vmp.media.service.IMediaServerService;
+import com.genersoft.iot.vmp.service.ICloudRecordService;
 import com.genersoft.iot.vmp.service.IReceiveRtpServerService;
 import com.genersoft.iot.vmp.service.ISendRtpServerService;
+import com.genersoft.iot.vmp.service.bean.CloudRecordItem;
+import com.genersoft.iot.vmp.service.bean.DownloadFileInfo;
 import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import com.genersoft.iot.vmp.storager.IRedisCatchStorage;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
@@ -29,6 +33,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Collections;
+import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -36,6 +41,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
@@ -57,7 +64,7 @@ class PlayServiceImplTest {
     /** 回放/下载流名格式：设备_通道_开始时间_结束时间 */
     private static final String STREAM = DEVICE_ID + "_" + CHANNEL_GB_ID + "_20260101120000_20260101130000";
     private static final Integer CHANNEL_ID = 1;
-    /** 与 PlayServiceImpl.DOWNLOAD_INVITE_KEEP_MS 保持一致：录像下载会话的保留窗口 */
+    /** 与 IInviteStreamService.DOWNLOAD_INVITE_KEEP_MS 保持一致：录像下载会话的保留窗口 */
     private static final long DOWNLOAD_INVITE_KEEP_MS = 15 * 60 * 1000L;
 
     @Mock
@@ -83,6 +90,9 @@ class PlayServiceImplTest {
 
     @Mock
     private IMediaServerService mediaServerService;
+
+    @Mock
+    private ICloudRecordService cloudRecordService;
 
     @Mock
     private UserSetting userSetting;
@@ -355,6 +365,47 @@ class PlayServiceImplTest {
 
         assertEquals(ErrorCode.ERROR100.getCode(), resultCode[0]);
         assertEquals("无可用zlm", resultMsg[0]);
+    }
+
+    @Test
+    void getDownLoadInfoFallbackShouldUseCloudRecordWhenInviteInfoMissing() {
+        Device device = new Device();
+        device.setDeviceId(DEVICE_ID);
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        channel.setDeviceId(CHANNEL_GB_ID);
+
+        CloudRecordItem item = new CloudRecordItem();
+        item.setApp(MediaStreamUtil.RTP_APP);
+        item.setStream(STREAM);
+        item.setMediaServerId("ZLMEDIAKIT");
+        item.setFileName("2026-01-01-12-00-00-0.mp4");
+        item.setFilePath("/www/record/test.mp4");
+        item.setStartTime(1000L);
+        item.setEndTime(2000L);
+        item.setTimeLen(1000.0);
+        item.setFileSize(1024L);
+
+        MediaServer mediaServer = new MediaServer();
+        mediaServer.setId("ZLMEDIAKIT");
+        DownloadFileInfo fileInfo = new DownloadFileInfo();
+        fileInfo.setHttpPath("http://127.0.0.1/download/test.mp4");
+
+        when(inviteStreamService.getInviteInfo(InviteSessionType.DOWNLOAD, CHANNEL_ID, STREAM)).thenReturn(null);
+        when(redisCatchStorage.getStreamAuthorityInfo(MediaStreamUtil.RTP_APP, STREAM)).thenReturn(null);
+        when(cloudRecordService.getAllList(null, MediaStreamUtil.RTP_APP, STREAM, null, null, null, null, null))
+                .thenReturn(List.of(item));
+        when(mediaServerService.getOne("ZLMEDIAKIT")).thenReturn(mediaServer);
+        when(mediaServerService.getDownloadFilePath(eq(mediaServer), any(RecordInfo.class), anyString()))
+                .thenReturn(fileInfo);
+
+        StreamInfo result = playService.getDownLoadInfo(device, channel, STREAM);
+
+        assertNotNull(result, "InviteInfo 已回收时应能从云录像表兜底返回下载地址");
+        assertEquals(1.0, result.getProgress());
+        assertSame(fileInfo, result.getDownLoadFilePath());
+        assertEquals(STREAM, result.getStream());
+        assertEquals("ZLMEDIAKIT", result.getServerId());
     }
 
     @Test

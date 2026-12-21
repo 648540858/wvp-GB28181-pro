@@ -60,7 +60,7 @@ public class SourcePlaybackServiceForGbImpl implements ISourcePlaybackService {
         try {
             playService.playbackPause(stream);
         }  catch (Exception e) {
-            log.error("[停止点播失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
+            log.error("[回放暂停失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
         }
     }
 
@@ -68,9 +68,9 @@ public class SourcePlaybackServiceForGbImpl implements ISourcePlaybackService {
     public void playbackResume(CommonGBChannel channel, String stream) {
         // 国标通道
         try {
-            playService.playbackPause(stream);
+            playService.playbackResume(stream);
         }  catch (Exception e) {
-            log.error("[停止点播失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
+            log.error("[回放暂停恢复失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
         }
     }
 
@@ -78,9 +78,9 @@ public class SourcePlaybackServiceForGbImpl implements ISourcePlaybackService {
     public void playbackSeek(CommonGBChannel channel, String stream, long seekTime) {
         // 国标通道
         try {
-            playService.playbackPause(stream);
+            playService.playbackSeek(stream, seekTime);
         }  catch (Exception e) {
-            log.error("[停止点播失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
+            log.error("[回放拖动播放失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
         }
     }
 
@@ -90,7 +90,7 @@ public class SourcePlaybackServiceForGbImpl implements ISourcePlaybackService {
         try {
             playService.playbackSpeed(stream, speed);
         }  catch (Exception e) {
-            log.error("[停止点播失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
+            log.error("[回放倍速播放失败] {}({})", channel.getGbName(), channel.getGbDeviceId(), e);
         }
     }
 

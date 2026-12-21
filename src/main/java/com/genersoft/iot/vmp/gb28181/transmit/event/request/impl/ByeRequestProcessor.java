@@ -224,53 +224,7 @@ public class ByeRequestProcessor extends SIPRequestProcessorParent implements In
 				}
 
 			}else {
-				Device device = deviceService.getDeviceByDeviceId(ssrcTransaction.getDeviceId());
-				if (device == null) {
-					log.info("[收到bye] 未找到设备：{} ", ssrcTransaction.getDeviceId());
-					return;
-				}
-				DeviceChannel channel = deviceChannelService.getOneForSourceById(ssrcTransaction.getChannelId());
-				if (channel == null) {
-					log.info("[收到bye] 未找到通道，设备：{}， 通道：{}", ssrcTransaction.getDeviceId(), ssrcTransaction.getChannelId());
-					return;
-				}
-				if (ssrcTransaction.getType() == null) {
-					log.warn("[收到bye] 事务缺少类型，仅清理事务: callId={}", ssrcTransaction.getCallId());
-					return;
-				}
-				switch (ssrcTransaction.getType()){
-					case PLAY:
-					case PLAYBACK:
-					case DOWNLOAD:
-						try {
-							InviteInfo inviteInfo = inviteStreamService.getInviteInfoByDeviceAndChannel(ssrcTransaction.getType(), channel.getId());
-							if (inviteInfo != null
-									&& Objects.equals(inviteInfo.getStream(), ssrcTransaction.getStream())) {
-								deviceChannelService.stopPlay(channel.getId());
-								inviteStreamService.removeInviteInfo(inviteInfo);
-								if (inviteInfo.getStreamInfo() != null) {
-									receiveRtpServerService.closeRTPServer(inviteInfo.getStreamInfo().getMediaServer(), inviteInfo.getStreamInfo().getApp(), inviteInfo.getStreamInfo().getStream());
-								}
-							}
-						} catch (Exception e) {
-							log.error("[BYE处理] 清理Invite异常: type={}, channelId={}", ssrcTransaction.getType(), channel.getId(), e);
-						}
-						break;
-					case BROADCAST:
-					case TALK:
-						// 查找来源的对讲设备，发送停止
-						Device sourceDevice = deviceService.getDeviceByChannelId(ssrcTransaction.getChannelId());
-						AudioBroadcastCatch audioBroadcastCatch = audioBroadcastManager.get(channel.getId());
-						if (sourceDevice != null) {
-							playService.stopAudioBroadcast(sourceDevice, channel);
-						}
-						if (audioBroadcastCatch != null) {
-							// 来自上级平台的停止对讲
-							log.info("[停止对讲] 来自上级，平台：{}, 通道：{}", ssrcTransaction.getDeviceId(), channel.getDeviceId());
-							audioBroadcastManager.del(channel.getId());
-						}
-						break;
-				}
+				cleanupDeviceInviteSession(ssrcTransaction);
 			}
 		} finally {
 			// 无论业务清理是否成功，事务都必须移除；即使设备/通道已被删除也要清掉。
@@ -279,6 +233,67 @@ public class ByeRequestProcessor extends SIPRequestProcessorParent implements In
 				removeCallId = ssrcTransaction.getSipTransactionInfo().getCallId();
 			}
 			sessionManager.removeByCallId(removeCallId);
+		}
+	}
+
+	/**
+	 * 清理设备侧发来的 BYE 对应的点播会话。
+	 */
+	void cleanupDeviceInviteSession(SsrcTransaction ssrcTransaction) {
+		Device device = deviceService.getDeviceByDeviceId(ssrcTransaction.getDeviceId());
+		if (device == null) {
+			log.info("[收到bye] 未找到设备：{} ", ssrcTransaction.getDeviceId());
+			return;
+		}
+		DeviceChannel channel = deviceChannelService.getOneForSourceById(ssrcTransaction.getChannelId());
+		if (channel == null) {
+			log.info("[收到bye] 未找到通道，设备：{}， 通道：{}", ssrcTransaction.getDeviceId(), ssrcTransaction.getChannelId());
+			return;
+		}
+		if (ssrcTransaction.getType() == null) {
+			log.warn("[收到bye] 事务缺少类型，仅清理事务: callId={}", ssrcTransaction.getCallId());
+			return;
+		}
+		switch (ssrcTransaction.getType()){
+			case PLAY:
+			case PLAYBACK:
+			case DOWNLOAD:
+				try {
+					InviteInfo inviteInfo = inviteStreamService.getInviteInfoByDeviceAndChannel(ssrcTransaction.getType(), channel.getId());
+					if (inviteInfo != null
+							&& Objects.equals(inviteInfo.getStream(), ssrcTransaction.getStream())) {
+						deviceChannelService.stopPlay(channel.getId());
+						if (inviteInfo.getType() == InviteSessionType.DOWNLOAD && inviteInfo.getStreamInfo() != null) {
+							// 录像下载正常结束：保留会话等待 on_record_mp4 写入下载地址，不能立即删除
+							inviteStreamService.setInviteInfoCleanTime(inviteInfo, IInviteStreamService.DOWNLOAD_INVITE_KEEP_MS);
+							log.info("[收到bye] 录像下载结束，保留会话 {} 分钟等待写入下载地址: stream={}, deviceId={}, channelId={}",
+									IInviteStreamService.DOWNLOAD_INVITE_KEEP_MS / (60 * 1000), inviteInfo.getStream(),
+									inviteInfo.getDeviceId(), inviteInfo.getChannelId());
+						} else {
+							inviteStreamService.removeInviteInfo(inviteInfo);
+						}
+						if (inviteInfo.getStreamInfo() != null) {
+							receiveRtpServerService.closeRTPServer(inviteInfo.getStreamInfo().getMediaServer(), inviteInfo.getStreamInfo().getApp(), inviteInfo.getStreamInfo().getStream());
+						}
+					}
+				} catch (Exception e) {
+					log.error("[BYE处理] 清理Invite异常: type={}, channelId={}", ssrcTransaction.getType(), channel.getId(), e);
+				}
+				break;
+			case BROADCAST:
+			case TALK:
+				// 查找来源的对讲设备，发送停止
+				Device sourceDevice = deviceService.getDeviceByChannelId(ssrcTransaction.getChannelId());
+				AudioBroadcastCatch audioBroadcastCatch = audioBroadcastManager.get(channel.getId());
+				if (sourceDevice != null) {
+					playService.stopAudioBroadcast(sourceDevice, channel);
+				}
+				if (audioBroadcastCatch != null) {
+					// 来自上级平台的停止对讲
+					log.info("[停止对讲] 来自上级，平台：{}, 通道：{}", ssrcTransaction.getDeviceId(), channel.getDeviceId());
+					audioBroadcastManager.del(channel.getId());
+				}
+				break;
 		}
 	}
 }

@@ -8,6 +8,7 @@ import com.genersoft.iot.vmp.conf.UserSetting;
 import com.genersoft.iot.vmp.conf.local.RedisTemplate;
 import com.genersoft.iot.vmp.gb28181.dao.DeviceChannelMapper;
 import com.genersoft.iot.vmp.gb28181.dao.DeviceMapper;
+import com.genersoft.iot.vmp.media.bean.RecordInfo;
 import com.genersoft.iot.vmp.service.bean.ErrorCallback;
 import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import org.junit.jupiter.api.Test;
@@ -323,6 +324,26 @@ class InviteStreamServiceImplTest {
         assertNull(existing.getExpirationTime(), "成功建立的会话不能保留 ready 阶段过期时间");
         assertSame(streamInfo, existing.getStreamInfo());
         verify(hashOperations).put(anyString(), eq("PLAY:1:stream"), eq(existing));
+    }
+
+    @Test
+    void updateInviteInfo_shouldPersistDownloadRecordInfoWhenSessionOk() {
+        RedisTemplate.HashOperations hashOperations = mock(RedisTemplate.HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        InviteInfo existing = downloadInviteInfo(null);
+        when(hashOperations.get(anyString(), eq("DOWNLOAD:" + CHANNEL_ID + ":stream"))).thenReturn(existing);
+
+        InviteInfo updated = downloadInviteInfo(null);
+        RecordInfo recordInfo = new RecordInfo();
+        recordInfo.setFileName("2026-12-21-14-16-35-0.mp4");
+        recordInfo.setFilePath("/www/record/test.mp4");
+        updated.setDownloadRecordInfo(recordInfo);
+
+        inviteStreamService.updateInviteInfo(updated, 60 * 15L);
+
+        assertSame(recordInfo, existing.getDownloadRecordInfo(),
+                "下载完成后写入的录像文件信息不能丢失，否则进度查询拿不到下载地址");
+        verify(hashOperations).put(anyString(), eq("DOWNLOAD:" + CHANNEL_ID + ":stream"), eq(existing));
     }
 
     @Test

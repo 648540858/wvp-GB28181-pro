@@ -56,6 +56,12 @@ public class UserApiKeyController {
             @RequestParam(required = false) String expiresAt,
             @RequestParam(required = false) Boolean enable
     ) {
+        // 获取当前登录用户id
+        int currenRoleId = SecurityUtils.getUserInfo().getRole().getId();
+        if (currenRoleId != 1) {
+            // 只用角色id为1才可以管理UserApiKey
+            throw new ControllerException(ErrorCode.ERROR403);
+        }
         User user = userService.getUserById(userId);
         if (user == null) {
             throw new ControllerException(ErrorCode.ERROR400.getCode(), "用户不存在");
@@ -113,6 +119,12 @@ public class UserApiKeyController {
     @Parameter(name = "count", description = "每页查询数量", required = true)
     @Transactional
     public PageInfo<UserApiKey> userApiKeys(@RequestParam(required = true) int page, @RequestParam(required = true) int count, @RequestParam(required = false) Integer userId) {
+        // 获取当前登录用户id
+        int currenRoleId = SecurityUtils.getUserInfo().getRole().getId();
+        if (currenRoleId != 1) {
+            // 只用角色id为1才可以管理UserApiKey
+            throw new ControllerException(ErrorCode.ERROR403);
+        }
         return userApiKeyService.getUserApiKeys(page, count, userId);
     }
 

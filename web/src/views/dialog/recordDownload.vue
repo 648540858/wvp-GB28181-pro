@@ -4,6 +4,9 @@
       <div style="display: grid; grid-template-columns: auto 70px">
         <div>
           <el-progress :percentage="percentage" style="height: 28px; line-height: 25px;"/>
+          <div v-if="downloadFile && percentage < 100" style="color: #E6A23C; font-size: 12px; line-height: 18px;">
+            文件已生成，可下载，但录像可能不完整
+          </div>
         </div>
         <div>
           <el-button v-if="downloadFile" icon="el-icon-download" size="mini" title="点击下载" @click="downloadFileClientEvent()">下载</el-button>
@@ -95,7 +98,7 @@ export default {
             } else {
               this.downloadFile = streamInfo.downLoadFilePath.httpPath
             }
-            this.percentage = 100
+            // 收到 on_record_mp4 只表示文件已生成，不代表录像完整，进度保持真实值
             this.getProgressRun = false
             this.downloadFileClientEvent()
           }

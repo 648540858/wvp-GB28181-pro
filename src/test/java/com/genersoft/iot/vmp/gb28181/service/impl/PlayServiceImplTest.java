@@ -14,11 +14,13 @@ import com.genersoft.iot.vmp.gb28181.service.IDeviceService;
 import com.genersoft.iot.vmp.gb28181.service.IDialogTerminationService;
 import com.genersoft.iot.vmp.gb28181.service.IInviteStreamService;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
+import com.genersoft.iot.vmp.media.bean.RecordInfo;
 import com.genersoft.iot.vmp.media.event.media.MediaDepartureEvent;
 import com.genersoft.iot.vmp.media.exception.MediaServerOperationException;
 import com.genersoft.iot.vmp.media.service.IMediaServerService;
 import com.genersoft.iot.vmp.service.IReceiveRtpServerService;
 import com.genersoft.iot.vmp.service.ISendRtpServerService;
+import com.genersoft.iot.vmp.service.bean.DownloadFileInfo;
 import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import com.genersoft.iot.vmp.storager.IRedisCatchStorage;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
@@ -36,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
@@ -355,6 +358,31 @@ class PlayServiceImplTest {
 
         assertEquals(ErrorCode.ERROR100.getCode(), resultCode[0]);
         assertEquals("无可用zlm", resultMsg[0]);
+    }
+
+    @Test
+    void downloadProgressShouldReturnGeneratedFileWithoutForcingCompleteProgress() {
+        InviteInfo inviteInfo = downloadInviteInfo();
+        inviteInfo.getStreamInfo().setProgress(0.9);
+        RecordInfo recordInfo = new RecordInfo();
+        recordInfo.setFileName("record.mp4");
+        recordInfo.setFilePath("/opt/media/record.mp4");
+        inviteInfo.setDownloadRecordInfo(recordInfo);
+        DownloadFileInfo downloadFileInfo = new DownloadFileInfo();
+        downloadFileInfo.setHttpPath("http://127.0.0.1/download/record.mp4");
+
+        when(inviteStreamService.getInviteInfo(InviteSessionType.DOWNLOAD, CHANNEL_ID, STREAM))
+                .thenReturn(inviteInfo);
+        when(mediaServerService.getDownloadFilePath(any(MediaServer.class), eq(recordInfo), anyString()))
+                .thenReturn(downloadFileInfo);
+
+        DeviceChannel channel = new DeviceChannel();
+        channel.setId(CHANNEL_ID);
+        StreamInfo result = playService.getDownLoadInfo(new Device(), channel, STREAM);
+
+        assertEquals(0.9, result.getProgress(), "on_record_mp4 不能直接把进度改成 100%");
+        assertSame(downloadFileInfo, result.getDownLoadFilePath());
+        verify(mediaServerService, never()).updateDownloadProcess(any(MediaServer.class), anyString(), anyString());
     }
 
     @Test

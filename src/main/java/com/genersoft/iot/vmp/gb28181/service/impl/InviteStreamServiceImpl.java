@@ -182,6 +182,10 @@ public class InviteStreamServiceImpl implements IInviteStreamService {
             if (inviteInfo.getReceivePort() != null) {
                 inviteInfoInRedis.setReceivePort(inviteInfo.getReceivePort());
             }
+            if (inviteInfo.getDownloadRecordInfo() != null) {
+                // on_record_mp4 回调在会话状态变为 ok 后写入下载文件信息，必须同步到缓存
+                inviteInfoInRedis.setDownloadRecordInfo(inviteInfo.getDownloadRecordInfo());
+            }
             if (inviteInfo.getStatus() != null) {
                 inviteInfoInRedis.setStatus(inviteInfo.getStatus());
                 if (InviteSessionStatus.ok == inviteInfo.getStatus()) {

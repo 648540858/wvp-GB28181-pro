@@ -232,6 +232,9 @@ public class MediaServerServiceImpl implements IMediaServerService {
 
     @Override
     public void update(MediaServer mediaServer) {
+        if (ObjectUtils.isEmpty(mediaServer.getServerId())) {
+            mediaServer.setServerId(userSetting.getServerId());
+        }
         if (mediaServerMapper.queryOne(mediaServer.getId()) != null) {
             mediaServerMapper.update(mediaServer);
         }else {
@@ -373,6 +376,10 @@ public class MediaServerServiceImpl implements IMediaServerService {
     public void add(MediaServer mediaServer) {
         mediaServer.setCreateTime(DateUtil.getNow());
         mediaServer.setUpdateTime(DateUtil.getNow());
+        if (ObjectUtils.isEmpty(mediaServer.getServerId())) {
+            // 新增节点必须归属当前 WVP，否则按 server_id 查询节点列表时无法显示
+            mediaServer.setServerId(userSetting.getServerId());
+        }
         if (mediaServer.getHookAliveInterval() == null || mediaServer.getHookAliveInterval() == 0F) {
             mediaServer.setHookAliveInterval(10F);
         }

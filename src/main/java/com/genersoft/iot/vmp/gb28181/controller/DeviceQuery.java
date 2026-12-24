@@ -35,10 +35,12 @@ import org.springframework.util.ObjectUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.request.async.DeferredResult;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 
 @Tag(name  = "国标设备查询", description = "国标设备查询")
@@ -414,15 +416,46 @@ public class DeviceQuery {
 	public void getSnap(HttpServletResponse resp, @PathVariable String deviceId, @PathVariable String channelId, @RequestParam(required = false) String mark) {
 
 		try {
-			final InputStream in = Files.newInputStream(new File("snap" + File.separator + deviceId + "_" + channelId + (mark == null? ".jpg": ("_" + mark + ".jpg"))).toPath());
+			Path filePath = resolveSnapFile(deviceId, channelId, mark);
+			if (filePath == null) {
+				resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+				return;
+			}
+			if (!Files.isRegularFile(filePath, LinkOption.NOFOLLOW_LINKS)) {
+				resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
 			resp.setContentType(MediaType.IMAGE_PNG_VALUE);
-			ServletOutputStream outputStream = resp.getOutputStream();
-			IOUtils.copy(in, resp.getOutputStream());
-			in.close();
-			outputStream.close();
+			try (InputStream in = Files.newInputStream(filePath);
+				 ServletOutputStream outputStream = resp.getOutputStream()) {
+				IOUtils.copy(in, outputStream);
+			}
 		} catch (IOException e) {
 			resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
 		}
+	}
+
+	/**
+	 * 解析快照文件路径，拒绝路径穿越并确保结果位于 snap 目录内。
+	 */
+	Path resolveSnapFile(String deviceId, String channelId, String mark) {
+		if (containsPathSeparator(deviceId)
+				|| containsPathSeparator(channelId)
+				|| containsPathSeparator(mark)) {
+			return null;
+		}
+		Path snapDir = Paths.get("snap").toAbsolutePath().normalize();
+		String fileName = deviceId + "_" + channelId
+				+ (mark == null ? ".jpg" : "_" + mark + ".jpg");
+		Path filePath = snapDir.resolve(fileName).normalize();
+		if (!filePath.startsWith(snapDir)) {
+			return null;
+		}
+		return filePath;
+	}
+
+	private boolean containsPathSeparator(String value) {
+		return value != null && (value.contains("/") || value.contains("\\") || value.contains(".."));
 	}
 
 	@GetMapping("/channel/raw")

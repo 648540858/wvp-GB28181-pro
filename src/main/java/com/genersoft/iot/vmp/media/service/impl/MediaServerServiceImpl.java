@@ -46,6 +46,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.ObjectUtils;
 
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -631,7 +634,23 @@ public class MediaServerServiceImpl implements IMediaServerService {
             log.info("[getSnap] 失败, mediaServer的类型： {}，未找到对应的实现类", mediaServer.getType());
             return null;
         }
+        if (path != null && fileName != null && !isInsideDirectory(path, fileName)) {
+            log.warn("[getSnap] 失败, 文件名不合法或超出目录: path={}, fileName={}", path, fileName);
+            return null;
+        }
         return mediaNodeServerService.getSnap(mediaServer, app, stream, timeoutSec, expireSec, path, fileName);
+    }
+
+    /**
+     * 校验文件最终位于指定目录内。快照文件名由设备编号和通道编号拼接而成，可能携带路径穿越字符。
+     */
+    private boolean isInsideDirectory(String directory, String fileName) {
+        try {
+            Path directoryPath = Paths.get(directory).toAbsolutePath().normalize();
+            return directoryPath.resolve(fileName).normalize().startsWith(directoryPath);
+        } catch (InvalidPathException e) {
+            return false;
+        }
     }
 
     @Override
